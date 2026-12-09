@@ -23,6 +23,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build engine (WASM and data bundle)
         run: pnpm build:engine
+      - name: Build item database (checks the RePoE art join)
+        run: pnpm build:items
       - name: Engine tests
         run: pnpm --filter @voe/engine test
       - name: Typecheck and build web app

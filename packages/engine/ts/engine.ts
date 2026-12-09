@@ -1,6 +1,6 @@
 // Vibe of Exile engine: Path of Building PoE2 running on Lua 5.2 in WebAssembly.
 // Works in browsers, web workers and Node. One Engine = one PoB instance = one build.
-import type { GemInfo, GemInput, Snapshot } from "./types";
+import type { ClassInfo, GemInfo, GemInput, ItemDatabase, Snapshot } from "./types";
 export type * from "./types";
 
 type EmscriptenModule = {
@@ -90,5 +90,12 @@ export class Engine {
   addSkillGroup = (text: string, makeMain = false) => this.call<Snapshot>("addSkillGroup", text, makeMain);
   addSkill = (gems: GemInput[], makeMain = true) => this.call<Snapshot>("addSkill", gems, makeMain);
   listGems = () => this.call<GemInfo[]>("listGems");
+  listClasses = () => this.call<ClassInfo[]>("listClasses");
+  selectClass = (classId: number) => this.call<Snapshot>("selectClass", classId);
+  selectAscendancy = (ascendClassId: number) => this.call<Snapshot>("selectAscendancy", ascendClassId);
+  /** equip PoB item text (DatabaseItem.raw or game Ctrl+C text); slot is a PoB slot name like "Helmet" */
+  equipItem = (raw: string, slot?: string) => this.call<Snapshot>("equipItem", raw, slot);
+  unequip = (slot: string) => this.call<Snapshot>("unequip", slot);
+  itemDatabase = () => this.call<ItemDatabase>("itemDatabase");
   setMainSocketGroup = (index: number) => this.call<Snapshot>("setMainSocketGroup", index);
 }

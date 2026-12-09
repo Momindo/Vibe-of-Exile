@@ -47,4 +47,30 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
     expect(() => engine.call("noSuchCommand")).toThrow(/Unknown command/);
     expect(engine.snapshot().className).toBeTruthy();
   });
+
+  it("picks a class and ascendancy", () => {
+    engine.newBuild();
+    const warrior = engine.listClasses().find((c) => c.name === "Warrior")!;
+    expect(warrior.ascendancies.length).toBeGreaterThan(0);
+    expect(engine.selectClass(warrior.id).className).toBe("Warrior");
+    const asc = warrior.ascendancies[0];
+    expect(engine.selectAscendancy(asc.id).ascendancyName).toBe(asc.name);
+  });
+
+  it("exports an item database and equips from it, with requirement warnings", () => {
+    const db = engine.itemDatabase();
+    expect(db.uniques.length).toBeGreaterThan(400);
+    expect(db.bases.length).toBeGreaterThan(1000);
+    engine.newBuild();
+    const marohi = db.uniques.find((u) => u.name === "Marohi Erqi")!;
+    expect(marohi.weapon?.PhysicalMax).toBeGreaterThan(500);
+    const snap = engine.equipItem(marohi.raw);
+    expect(snap.items[0].name).toBe("Marohi Erqi");
+    const kinds = snap.warnings.map((w) => w.attribute ?? w.kind);
+    expect(kinds).toContain("Str");
+    expect(kinds).toContain("level");
+    const helm = db.bases.find((b) => b.type === "Helmet")!;
+    expect(engine.equipItem(helm.raw, "Helmet").items.map((i) => i.slot)).toContain("Helmet");
+    expect(engine.unequip("Helmet").items.map((i) => i.slot)).not.toContain("Helmet");
+  });
 });

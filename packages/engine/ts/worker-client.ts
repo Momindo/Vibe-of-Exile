@@ -1,5 +1,5 @@
 // Main-thread client for the engine worker. Every call returns a promise; calls run in order.
-import type { GemInfo, GemInput, Snapshot } from "./types";
+import type { ClassInfo, GemInfo, GemInput, ItemDatabase, Snapshot } from "./types";
 export type * from "./types";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -42,5 +42,12 @@ export class EngineClient {
   addSkillGroup = (text: string, makeMain = false) => this.call<Snapshot>("addSkillGroup", text, makeMain);
   addSkill = (gems: GemInput[], makeMain = true) => this.call<Snapshot>("addSkill", gems, makeMain);
   listGems = () => this.call<GemInfo[]>("listGems");
+  listClasses = () => this.call<ClassInfo[]>("listClasses");
+  selectClass = (classId: number) => this.call<Snapshot>("selectClass", classId);
+  selectAscendancy = (ascendClassId: number) => this.call<Snapshot>("selectAscendancy", ascendClassId);
+  /** equip PoB item text (DatabaseItem.raw or game Ctrl+C text); slot is a PoB slot name like "Helmet" */
+  equipItem = (raw: string, slot?: string) => this.call<Snapshot>("equipItem", raw, slot);
+  unequip = (slot: string) => this.call<Snapshot>("unequip", slot);
+  itemDatabase = () => this.call<ItemDatabase>("itemDatabase");
   setMainSocketGroup = (index: number) => this.call<Snapshot>("setMainSocketGroup", index);
 }
