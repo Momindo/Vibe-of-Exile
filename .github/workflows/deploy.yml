@@ -33,7 +33,11 @@ jobs:
           version: 7.0.4
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:engine
+      - name: Build item database and mirror item art
+        run: pnpm build:items -- --icons ../../apps/web/public/icons
       - run: pnpm build
+        env:
+          VITE_ICON_BASE: ./icons/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist

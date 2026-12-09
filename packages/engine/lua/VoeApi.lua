@@ -50,7 +50,7 @@ local STAT_KEYS = {
 	"LightningMaximumHitTaken", "ChaosMaximumHitTaken",
 	"TotalDPS", "CombinedDPS", "FullDPS", "AverageHit", "Speed", "CritChance", "CritMultiplier",
 	"HitChance", "TotalDot", "BleedDPS", "IgniteDPS", "PoisonDPS",
-	"LifeRegenRecovery", "ManaRegenRecovery", "Str", "Dex", "Int",
+	"LifeRegenRecovery", "ManaRegenRecovery", "Str", "Dex", "Int", "ReqStr", "ReqDex", "ReqInt",
 }
 
 function api.setLevel(level)
@@ -123,12 +123,35 @@ function api.setMainSocketGroup(index)
 	return api.snapshot()
 end
 
+local describeItem -- defined with the item database below
+
 local function itemsSnapshot(b)
 	local out = {}
 	for _, slot in ipairs(b.itemsTab.orderedSlots) do
 		local item = b.itemsTab.items[slot.selItemId]
 		if item and not slot.nodeId then
-			out[#out + 1] = { slot = slot.slotName, id = item.id, name = item.name, rarity = item.rarity, base = item.baseName }
+			local d = describeItem(item)
+			d.slot = slot.slotName
+			d.id = item.id
+			d.fullName = item.name
+			d.raw = nil
+			out[#out + 1] = d
+		end
+	end
+	return out
+end
+
+local function requirementWarnings(output)
+	local out = {}
+	for _, attr in ipairs({ { "Str", "Strength" }, { "Dex", "Dexterity" }, { "Int", "Intelligence" } }) do
+		local key, label = attr[1], attr[2]
+		local need, have = output["Req" .. key] or 0, output[key] or 0
+		if need > have then
+			local src = output["Req" .. key .. "Item"] or {}
+			local from = src.source == "Item" and src.sourceItem and src.sourceItem.name
+				or src.source == "Gem" and src.sourceGem and src.sourceGem.nameSpec
+				or src.source == "Support Gems" and "your support gems" or nil
+			out[#out + 1] = { kind = "attribute", attribute = key, label = label, required = need, have = have, missing = need - have, source = from }
 		end
 	end
 	return out
@@ -158,18 +181,31 @@ function api.snapshot()
 		if type(v) == "number" then stats[key] = v end
 	end
 	local spec = b.spec
+	local items = itemsSnapshot(b)
 	local nodes = {}
 	for id in pairs(spec.allocNodes) do nodes[#nodes + 1] = id end
 	table.sort(nodes)
 	return {
 		level = b.characterLevel,
+		classId = spec.curClassId,
+		ascendClassId = spec.curAscendClassId,
 		className = spec.curClassName,
 		ascendancyName = spec.curAscendClassName,
 		treeVersion = spec.treeVersion,
 		allocatedNodes = nodes,
-		items = itemsSnapshot(b),
+		items = items,
 		skills = skillsSnapshot(b),
 		stats = stats,
+		warnings = (function()
+			local w = requirementWarnings(output)
+			for _, it in ipairs(items) do
+				if it.req and it.req.level > b.characterLevel then
+					w[#w + 1] = { kind = "level", label = "Level", required = it.req.level, have = b.characterLevel,
+						missing = it.req.level - b.characterLevel, source = it.fullName, slot = it.slot }
+				end
+			end
+			return w
+		end)(),
 	}
 end
 
@@ -183,6 +219,162 @@ function api.allocNode(nodeId)
 	end
 	recalc()
 	return api.snapshot()
+end
+
+-- Class and ascendancy ------------------------------------------------------------
+function api.listClasses()
+	local out = {}
+	for classId, class in pairs(build().spec.tree.classes) do
+		local asc = {}
+		for i = 1, #class.classes do
+			asc[#asc + 1] = { id = i, name = class.classes[i].name }
+		end
+		out[#out + 1] = { id = classId, name = class.name, ascendancies = asc,
+			str = class.base_str, dex = class.base_dex, int = class.base_int }
+	end
+	table.sort(out, function(a, b) return a.name < b.name end)
+	return out
+end
+
+-- Changing class resets the passive tree unless the new class's start is connected (same as PoB).
+function api.selectClass(classId)
+	local spec = build().spec
+	if classId ~= spec.curClassId then
+		spec:SelectClass(classId)
+		spec:AddUndoState()
+	end
+	recalc()
+	return api.snapshot()
+end
+
+function api.selectAscendancy(ascendClassId)
+	local spec = build().spec
+	spec:SelectAscendClass(ascendClassId)
+	spec:AddUndoState()
+	recalc()
+	return api.snapshot()
+end
+
+-- Equipment --------------------------------------------------------------------------
+-- Equip item text (from the item database's `raw`, or copied from the game) into a slot.
+-- Without a slot, PoB picks the item's natural slot.
+function api.equipItem(rawText, slotName)
+	local tab = build().itemsTab
+	tab:CreateDisplayItemFromRaw(rawText)
+	local item = tab.displayItem
+	if not item then error("Could not read that item") end
+	if slotName then
+		local slot = tab.slots[slotName]
+		if not slot then error("Unknown slot " .. tostring(slotName)) end
+		tab:AddItem(item, true)
+		tab:SetDisplayItem()
+		slot:SetSelItemId(item.id)
+	else
+		tab:AddItem(item, false)
+		tab:SetDisplayItem()
+	end
+	tab:PopulateSlots()
+	tab:AddUndoState()
+	recalc()
+	return api.snapshot()
+end
+
+function api.unequip(slotName)
+	local tab = build().itemsTab
+	local slot = tab.slots[slotName]
+	if not slot then error("Unknown slot " .. tostring(slotName)) end
+	slot:SetSelItemId(0)
+	tab:PopulateSlots()
+	tab:AddUndoState()
+	recalc()
+	return api.snapshot()
+end
+
+-- Item database -------------------------------------------------------------------
+-- PoB builds its unique list in a coroutine over several frames; pump until done.
+local function ensureItemDB()
+	local guard = 0
+	while main.uniqueDB.loading and guard < 10000 do
+		runCallback("OnFrame")
+		guard = guard + 1
+	end
+end
+
+local function currentLines(item, modLines)
+	local out = {}
+	for _, ml in ipairs(modLines or {}) do
+		if not ml.variantList or ml.variantList[item.variant] then
+			out[#out + 1] = ml.line
+		end
+	end
+	return out
+end
+
+local ARMOUR_KEYS = { "Armour", "Evasion", "EnergyShield", "Ward", "BlockChance" }
+local WEAPON_KEYS = { "PhysicalMin", "PhysicalMax", "FireMin", "FireMax", "ColdMin", "ColdMax",
+	"LightningMin", "LightningMax", "ChaosMin", "ChaosMax", "AttackRate", "CritChance", "range", "ReloadTime" }
+
+local function pick(src, keys)
+	if not src then return nil end
+	local out, any = {}, false
+	for _, k in ipairs(keys) do
+		local v = src[k]
+		if type(v) == "number" and v ~= 0 then out[k] = v; any = true end
+	end
+	return any and out or nil
+end
+
+local function requirementsOf(item)
+	local r = item.requirements or {}
+	local function attr(k) return math.max(r[k .. "Mod"] or 0, r[k] or 0) end
+	return { level = r.level or 0, str = attr("str"), dex = attr("dex"), int = attr("int") }
+end
+
+describeItem = function(item)
+	local base = item.base or {}
+	local variants
+	if item.variantList and #item.variantList > 1 then variants = item.variantList end
+	return {
+		name = item.title or item.name,
+		base = item.baseName,
+		type = base.type,
+		subType = base.subType,
+		rarity = item.rarity,
+		req = requirementsOf(item),
+		implicits = currentLines(item, item.implicitModLines),
+		explicits = currentLines(item, item.explicitModLines),
+		armour = pick(item.armourData, ARMOUR_KEYS),
+		weapon = item.weaponData and pick(item.weaponData[1], WEAPON_KEYS) or nil,
+		variants = variants,
+		variant = variants and item.variant or nil,
+		sockets = item.itemSocketCount,
+		-- text PoB parses back into this exact item (pass to addItem to equip it)
+		raw = item:BuildRaw(),
+	}
+end
+
+-- Every unique and every base item PoB knows, with current stats.
+function api.itemDatabase()
+	ensureItemDB()
+	local uniques, bases = {}, {}
+	for _, item in pairs(main.uniqueDB.list) do
+		uniques[#uniques + 1] = describeItem(item)
+	end
+	table.sort(uniques, function(a, b) return a.name < b.name end)
+	for name, base in pairs(data.itemBases) do
+		if not base.hidden then
+			local ok, item = pcall(function() return new("Item"):Item("Rarity: NORMAL\n" .. name) end)
+			if ok and item and item.base then
+				local d = describeItem(item)
+				d.name = name
+				d.implicitText = base.implicit
+				d.dropLevel = base.req and base.req.level or 0
+				bases[#bases + 1] = d
+			end
+		end
+	end
+	table.sort(bases, function(a, b) return a.name < b.name end)
+	return { pobVersion = launch.versionNumber, uniques = uniques, bases = bases }
 end
 
 -- JSON entry point used by the WASM bridge: {"cmd": "...", "args": [...]}

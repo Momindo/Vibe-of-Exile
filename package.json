@@ -9,6 +9,7 @@
     "dev": "pnpm --filter @voe/web dev",
     "build": "pnpm --filter @voe/web build",
     "test": "pnpm -r test",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "build:items": "pnpm --filter @voe/engine build:items"
   }
 }
