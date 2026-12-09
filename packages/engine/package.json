@@ -16,7 +16,8 @@
     "test": "vitest run",
     "test:pob-specs": "make native && cd ../../vendor/PathOfBuilding-PoE2/src && ../../../packages/engine/build/native/voe-host ../../../packages/engine/scripts/run-pob-specs.lua",
     "typecheck": "tsc --noEmit",
-    "build:items": "node --experimental-strip-types --no-warnings scripts/build-item-db.mjs ../../apps/web/public/data/items.json"
+    "build:items": "node --experimental-strip-types --no-warnings scripts/build-item-db.mjs ../../apps/web/public/data/items.json",
+    "build:art": "python3 scripts/build-tree-art.py ../../vendor/PathOfBuilding-PoE2/src/TreeData ../../apps/web/public/tree && python3 scripts/build-tree-art.py --gems ../../vendor/PathOfBuilding-PoE2/src/Data/Skills ../../apps/web/public/gems"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

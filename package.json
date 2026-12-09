@@ -10,6 +10,7 @@
     "build": "pnpm --filter @voe/web build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
-    "build:items": "pnpm --filter @voe/engine build:items"
+    "build:items": "pnpm --filter @voe/engine build:items",
+    "build:art": "pnpm --filter @voe/engine build:art"
   }
 }

@@ -35,6 +35,13 @@ jobs:
       - run: pnpm build:engine
       - name: Build item database and mirror item art
         run: pnpm build:items -- --icons ../../apps/web/public/icons
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Decode passive tree and gem art from PoB's game textures
+        run: |
+          pip install zstandard pillow
+          pnpm build:art
       - run: pnpm build
         env:
           VITE_ICON_BASE: ./icons/

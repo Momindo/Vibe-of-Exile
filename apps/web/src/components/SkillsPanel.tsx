@@ -1,22 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import type { GemInfo, GemInput } from "@voe/engine/worker-client";
+import type { GemInfo, GemSummary, GemTooltip, SkillGroupSummary } from "@voe/engine/worker-client";
+import { spriteStyle, type ArtSet } from "../data/art";
 import { engine, useBuild } from "../store";
-import { Empty } from "./ClassPicker";
-
-/** "Fireball 20, Spell Echo" -> [{name: "Fireball", level: 20}, {name: "Spell Echo"}] */
-export function parseGems(text: string): GemInput[] {
-  return text
-    .split(",")
-    .map((part) => part.trim())
-    .filter(Boolean)
-    .map((part) => {
-      const m = part.match(/^(.*?)\s+(\d{1,2})$/);
-      return m ? { name: m[1], level: Number(m[2]) } : { name: part };
-    });
-}
+import { useArt } from "./tree/PassiveTree";
 
 let gemListPromise: Promise<GemInfo[]> | null = null;
-function useGemList() {
+export function useGemList() {
   const [gems, setGems] = useState<GemInfo[]>([]);
   useEffect(() => {
     gemListPromise ??= engine.listGems();
@@ -25,153 +14,350 @@ function useGemList() {
   return gems;
 }
 
-/** Step 3: skill gems and their supports. */
+const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI"];
+const GEM_COLOR: Record<number, string> = { 1: "#e8735a", 2: "#7bd88f", 3: "#6fb6ff" };
+const SOCKETS = 5;
+
+function gemColor(g: { color?: number; str: number; dex: number; int: number }) {
+  if (g.color && GEM_COLOR[g.color]) return GEM_COLOR[g.color];
+  const m = Math.max(g.str, g.dex, g.int);
+  if (!m) return "#c8c8c8";
+  return m === g.str ? GEM_COLOR[1] : m === g.dex ? GEM_COLOR[2] : GEM_COLOR[3];
+}
+
+/** Gem art from the game, or a coloured gem shape for supports (the game data has no support icons). */
+function GemIcon({ art, icon, color, size, round }: { art: ArtSet | null | undefined; icon?: string; color: string; size: number; round?: boolean }) {
+  const style = art ? spriteStyle(art, icon, size) : null;
+  if (style) return <span aria-hidden className={`block flex-none ${round ? "rounded-full" : "rounded-sm"}`} style={style} />;
+  return (
+    <span aria-hidden className="flex flex-none items-center justify-center" style={{ width: size, height: size }}>
+      <span
+        className="rotate-45 rounded-[3px] border"
+        style={{
+          width: size * 0.5,
+          height: size * 0.5,
+          borderColor: color,
+          background: `radial-gradient(circle at 35% 35%, ${color}cc, ${color}33 60%, #0b0d12)`,
+          boxShadow: `0 0 ${size * 0.25}px ${color}55`,
+        }}
+      />
+    </span>
+  );
+}
+
+/** Step 3: an in-game style skills screen. Your skills with their support sockets, every gem by tier, and a gem detail panel. */
 export function SkillsScreen() {
   const snapshot = useBuild((s) => s.snapshot);
   const apply = useBuild((s) => s.apply);
   const busy = useBuild((s) => s.busy);
   const gems = useGemList();
-  const [skill, setSkill] = useState("");
-  const [level, setLevel] = useState("20");
-  const [supports, setSupports] = useState<string[]>([]);
-  const [support, setSupport] = useState("");
+  const art = useArt("gems");
+  const [tab, setTab] = useState<"skills" | "supports">("skills");
   const [query, setQuery] = useState("");
+  const [colors, setColors] = useState<number[]>([]);
+  const [level, setLevel] = useState(20);
+  const [selected, setSelected] = useState<GemInfo | null>(null);
+  const [group, setGroup] = useState<number | null>(null);
 
-  const skillNames = useMemo(() => gems.filter((g) => !g.support).map((g) => g.name), [gems]);
-  const supportNames = useMemo(() => gems.filter((g) => g.support).map((g) => g.name), [gems]);
-  const browse = useMemo(() => {
+  const byName = useMemo(() => new Map(gems.map((g) => [g.name, g])), [gems]);
+  const groupObj = snapshot?.skills.find((g) => g.index === group) ?? null;
+  useEffect(() => {
+    if (snapshot && group !== null && !snapshot.skills.some((g) => g.index === group)) setGroup(null);
+  }, [snapshot, group]);
+
+  const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return gems.filter((g) => !q || g.name.toLowerCase().includes(q)).slice(0, 200);
-  }, [gems, query]);
+    const list = gems.filter((g) => {
+      if ((tab === "supports") !== g.support) return false;
+      if (colors.length && !colors.includes(g.color ?? 0)) return false;
+      if (q && !`${g.name} ${g.tags} ${g.type} ${g.weapons ?? ""}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+    const tiers = new Map<number, GemInfo[]>();
+    for (const g of list) {
+      const t = g.tier || 99;
+      tiers.set(t, [...(tiers.get(t) ?? []), g]);
+    }
+    return [...tiers.entries()].sort((a, b) => a[0] - b[0]);
+  }, [gems, tab, colors, query]);
+
   if (!snapshot) return null;
+  const used = new Set(snapshot.skills.flatMap((g) => g.gems.map((x) => x.name)));
+  const supportsIn = (g: SkillGroupSummary) => g.gems.filter((x) => x.support);
 
-  const gemShort = new Set(snapshot.warnings.filter((w) => w.sourceType === "gem" && w.source).map((w) => w.source!));
-
-  const add = async () => {
-    const lv = Number(level) || 20;
-    const list: GemInput[] = [{ name: skill.trim(), level: lv }, ...supports.map((name) => ({ name, level: lv }))];
-    if (await apply(() => engine.addSkill(list, true))) {
-      setSkill("");
-      setSupports([]);
+  const addSkill = async (gem: GemInfo) => {
+    if (await apply(() => engine.addSkill([{ name: gem.name, level }], snapshot.skills.length === 0))) {
+      setGroup(useBuild.getState().snapshot?.skills.at(-1)?.index ?? null);
     }
   };
-  const addSupport = () => {
-    const s = support.trim();
-    if (s && !supports.includes(s)) setSupports([...supports, s]);
-    setSupport("");
-  };
+  const socket = (gem: GemInfo, into: number) => apply(() => engine.addGemToGroup(into, gem.id, level));
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 gap-2">
-      <section className="panel flex-1">
-        <div className="panel-head">Skills</div>
-        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3">
-          <form
-            className="flex flex-col gap-2 rounded-md border border-ink-700 bg-ink-850 p-3"
-            onSubmit={(e) => (e.preventDefault(), skill.trim() && add())}
-          >
-            <div className="label-caps">Add a skill</div>
-            <div className="flex flex-wrap gap-2">
-              <input
-                value={skill}
-                onChange={(e) => setSkill(e.target.value)}
-                list="voe-skill-gems"
-                placeholder="Skill gem, e.g. Spark"
-                aria-label="Skill gem"
-                className="field min-w-0 flex-[2_1_200px]"
-              />
-              <label className="flex items-center gap-1.5 text-xs text-ink-400">
-                Level
-                <input value={level} onChange={(e) => setLevel(e.target.value)} type="number" min={1} max={40} aria-label="Gem level" className="field w-16" />
-              </label>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {supports.map((s) => (
-                <button key={s} type="button" className="chip" aria-pressed="true" onClick={() => setSupports(supports.filter((x) => x !== s))} title="Remove">
-                  {s} ✕
-                </button>
-              ))}
-              <input
-                value={support}
-                onChange={(e) => setSupport(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addSupport())}
-                list="voe-support-gems"
-                placeholder="Add a support, then Enter"
-                aria-label="Support gem"
-                className="field h-[26px] min-w-0 flex-1"
-              />
-            </div>
-            <datalist id="voe-skill-gems">{skillNames.map((n) => <option key={n} value={n} />)}</datalist>
-            <datalist id="voe-support-gems">{supportNames.map((n) => <option key={n} value={n} />)}</datalist>
-            <button className="btn btn-gold self-end" type="submit" disabled={busy || !skill.trim()}>Add skill</button>
-          </form>
-
-          {snapshot.skills.length === 0 ? (
-            <Empty>No skills yet. Add your main skill to see its damage.</Empty>
-          ) : (
-            <ul className="flex flex-col gap-2">
-              {snapshot.skills.map((group) => (
-                <li key={group.index}>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => apply(() => engine.setMainSocketGroup(group.index))}
-                    aria-pressed={group.main}
-                    className={`w-full rounded-md border px-3 py-2.5 text-left ${
-                      group.main ? "border-gold-400 bg-[#1b1810] shadow-[inset_2px_0_0_var(--color-gold-400)]" : "border-ink-700 bg-ink-850 hover:border-ink-500"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className={`font-semibold ${group.main ? "text-gold-300" : ""}`}>{group.label}</span>
-                      <span className="text-xs text-ink-400">{group.main ? "Main skill" : "Set as main"}</span>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {group.gems.map((gem, i) => {
-                        const bad = !gem.valid || gemShort.has(gem.name);
-                        return (
-                          <span
-                            key={i}
-                            className={`relative inline-flex items-center gap-1.5 rounded border px-2 py-1 text-xs ${
-                              bad ? "border-danger bg-danger-bg text-danger-fg" : gem.support ? "border-ink-600 bg-ink-800 text-ink-300" : "border-[#2f4a6b] bg-[#0f1a26] text-[#bfe0ff]"
-                            } ${gem.enabled ? "" : "line-through opacity-50"}`}
-                            title={!gem.valid ? "Path of Building doesn't recognise this gem" : gemShort.has(gem.name) ? "Attribute requirement not met" : undefined}
-                          >
-                            <span className={`size-2 rounded-full ${gem.support ? "bg-ink-400" : "bg-int"}`} aria-hidden />
-                            {gem.name} <span className="tabular-nums text-ink-400">{gem.level}</span>
-                            {bad && <b className="text-danger">!</b>}
-                          </span>
-                        );
-                      })}
-                    </div>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </section>
-
+      {/* Your skills ------------------------------------------------------------------------- */}
       <section className="panel w-[300px] flex-none">
-        <div className="panel-head">Gems · {gems.length}</div>
-        <div className="border-b border-ink-700 p-2.5">
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search gems" aria-label="Search gems" className="field w-full" />
-        </div>
-        <ul className="min-h-0 flex-1 overflow-y-auto py-1">
-          {browse.map((g) => (
-            <li key={g.name}>
-              <button
-                className="flex w-full items-center gap-2 px-3 py-1 text-left hover:bg-ink-850"
-                onClick={() => (g.support ? !supports.includes(g.name) && setSupports([...supports, g.name]) : setSkill(g.name))}
-                title={g.support ? "Add as support" : "Use as skill"}
+        <div className="panel-head">Your skills</div>
+        <div className="flex min-h-0 flex-col gap-2 overflow-y-auto p-2">
+          {snapshot.skills.length === 0 && (
+            <p className="rounded-md border border-dashed border-ink-600 p-4 text-center text-ink-400">
+              Pick a skill gem in the overview and press <b className="text-ink-200">Add as new skill</b>.
+            </p>
+          )}
+          {snapshot.skills.map((g) => {
+            const main = g.gems.find((x) => !x.support) ?? g.gems[0];
+            const on = group === g.index;
+            const supports = supportsIn(g);
+            return (
+              <div
+                key={g.index}
+                onClick={() => setGroup(on ? null : g.index)}
+                className={`cursor-pointer rounded-md border p-2 ${
+                  on ? "border-gold-400 bg-[#1b1810] shadow-[inset_2px_0_0_var(--color-gold-400)]" : "border-ink-700 bg-[linear-gradient(#15171d,#0f1116)] hover:border-ink-500"
+                }`}
               >
-                <span className={`size-2 rounded-full ${g.support ? "bg-ink-400" : "bg-int"}`} aria-hidden />
-                <span className="flex-1 truncate">{g.name}</span>
-                <span className="text-[11px] text-ink-400">{g.support ? "Support" : "Skill"}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+                <div className="flex items-center gap-2">
+                  <div className="relative rounded border border-[#5a4b2c] bg-black p-0.5">
+                    <GemIcon art={art} icon={main?.icon} color={main ? gemColor(main) : "#888"} size={44} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-display text-[15px] font-bold leading-tight text-[#e8d3a0]">{main?.name ?? g.label}</div>
+                    <div className="text-xs text-ink-400">Level {main?.level ?? "?"}{g.main && <span className="ml-1.5 text-gold-400">★ Main skill</span>}</div>
+                  </div>
+                  <button
+                    className="text-ink-500 hover:text-danger"
+                    title="Remove skill"
+                    aria-label={`Remove ${main?.name ?? "skill"}`}
+                    onClick={(e) => (e.stopPropagation(), apply(() => engine.removeSkillGroup(g.index)))}
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="mt-2 flex items-center gap-1.5 pl-1">
+                  {Array.from({ length: SOCKETS }, (_, i) => {
+                    const sup = supports[i];
+                    const gi = sup ? g.gems.indexOf(sup) + 1 : 0;
+                    return sup ? (
+                      <button
+                        key={i}
+                        title={`${sup.name}${sup.valid ? "" : " (not recognised)"} · click to remove`}
+                        onClick={(e) => (e.stopPropagation(), apply(() => engine.removeGem(g.index, gi)))}
+                        className={`relative flex size-8 items-center justify-center rounded-full border bg-black ${sup.valid ? "border-[#4a4234]" : "border-danger"} ${sup.enabled ? "" : "opacity-40"}`}
+                      >
+                        <GemIcon art={art} icon={sup.icon} color={gemColor(sup)} size={26} round />
+                      </button>
+                    ) : (
+                      <button
+                        key={i}
+                        disabled={!selected?.support || busy}
+                        title={selected?.support ? `Socket ${selected.name}` : "Empty support socket. Pick a support gem to fill it."}
+                        onClick={(e) => (e.stopPropagation(), selected?.support && socket(selected, g.index))}
+                        className="flex size-8 items-center justify-center rounded-full border border-dashed border-ink-600 text-ink-500 enabled:hover:border-gold-400 enabled:hover:text-gold-300"
+                      >
+                        +
+                      </button>
+                    );
+                  })}
+                  {!g.main && (
+                    <button
+                      className="ml-auto text-[11px] text-ink-400 hover:text-gold-300"
+                      onClick={(e) => (e.stopPropagation(), apply(() => engine.setMainSocketGroup(g.index)))}
+                    >
+                      Set main
+                    </button>
+                  )}
+                </div>
+                {supports.length > 0 && (
+                  <div className="mt-1.5 truncate pl-1 text-[11px] text-ink-400">{supports.map((x) => x.name).join(" · ")}</div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </section>
+
+      {/* Gem overview, like the game's ---------------------------------------------------------- */}
+      <section className="panel min-w-0 flex-1">
+        <div className="panel-head">
+          {tab === "skills" ? "Skill gems overview" : "Support gems overview"}
+          <span className="flex-1" />
+          <span className="font-sans text-xs font-medium normal-case tracking-normal text-ink-400">{gems.length ? `${gems.length} gems from Path of Building` : ""}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-ink-700 p-2">
+          <button className="chip" aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>Skills</button>
+          <button className="chip" aria-pressed={tab === "supports"} onClick={() => setTab("supports")}>Supports</button>
+          <span className="mx-1 h-4 w-px bg-ink-600" />
+          {[1, 2, 3].map((c) => (
+            <button key={c} className="chip" aria-pressed={colors.includes(c)} onClick={() => setColors(colors.includes(c) ? colors.filter((x) => x !== c) : [...colors, c])}>
+              <span className="size-2.5 rotate-45 rounded-[2px]" style={{ background: GEM_COLOR[c] }} />
+              {c === 1 ? "Str" : c === 2 ? "Dex" : "Int"}
+            </button>
+          ))}
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search gems or tags, e.g. lightning" aria-label="Search gems" className="field h-[26px] min-w-0 flex-1" />
+          <label className="flex items-center gap-1 text-xs text-ink-400">
+            Gem level
+            <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className="field h-[26px] bg-[#161a23] px-1" aria-label="Gem level">
+              {Array.from({ length: 20 }, (_, i) => i + 1).map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0%,#191813,#0a0b0e_70%)] p-2">
+          {rows.length === 0 && <p className="p-6 text-center text-ink-400">{gems.length ? "No gems match." : "Loading gems…"}</p>}
+          {rows.map(([tier, list]) => (
+            <div key={tier} className="relative mb-2 flex rounded border border-[#2e2a20] bg-[linear-gradient(90deg,#16140f,#101014)]">
+              <div className="flex w-10 flex-none items-start justify-center pt-2">
+                <span className="rounded-sm border border-[#6b5a33] bg-[linear-gradient(#8a7444,#5a4a28)] px-1.5 font-display text-xs font-bold text-[#1a1408]">
+                  {tier === 99 ? "—" : ROMAN[tier] ?? tier}
+                </span>
+              </div>
+              <div className="grid flex-1 grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-px">
+                {list.map((g) => {
+                  const on = selected?.id === g.id;
+                  return (
+                    <button
+                      key={g.id}
+                      onClick={() => setSelected(g)}
+                      onDoubleClick={() => (g.support ? group !== null && socket(g, group) : addSkill(g))}
+                      className={`relative flex flex-col items-center gap-1 px-1 py-2 text-center ${on ? "bg-[#2a2416] outline outline-1 outline-gold-400" : "hover:bg-[#1c1a14]"}`}
+                      title={g.name}
+                    >
+                      <span className={`rounded-sm border p-px ${on ? "border-gold-300" : "border-[#3a3326]"}`}>
+                        <GemIcon art={art} icon={g.icon} color={gemColor(g)} size={48} />
+                      </span>
+                      <span className="line-clamp-2 font-display text-[12.5px] font-bold uppercase leading-[1.1] tracking-[.03em] text-[#d9cdb2]">{g.name}</span>
+                      <span className="text-[10px] text-ink-400">Level {Math.min(level, g.maxLevel)}</span>
+                      {used.has(g.name) && <span className="absolute left-1 top-1 size-2 rounded-full bg-gold-400" title="In your build" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Gem detail ----------------------------------------------------------------------- */}
+      <GemDetail gem={selected} level={level} art={art} group={groupObj} onAdd={addSkill} onSocket={socket} busy={busy} byName={byName} />
     </div>
   );
 }
+
+function GemDetail({
+  gem,
+  level,
+  art,
+  group,
+  onAdd,
+  onSocket,
+  busy,
+}: {
+  gem: GemInfo | null;
+  level: number;
+  art: ArtSet | null | undefined;
+  group: SkillGroupSummary | null;
+  onAdd: (g: GemInfo) => void;
+  onSocket: (g: GemInfo, group: number) => void;
+  busy: boolean;
+  byName: Map<string, GemInfo>;
+}) {
+  const [tip, setTip] = useState<GemTooltip | null>(null);
+  useEffect(() => {
+    setTip(null);
+    if (!gem) return;
+    let live = true;
+    engine.gemTooltip(gem.id, Math.min(level, gem.maxLevel)).then((t) => live && setTip(t), () => {});
+    return () => {
+      live = false;
+    };
+  }, [gem, level]);
+
+  if (!gem) {
+    return (
+      <section className="panel w-[360px] flex-none">
+        <div className="panel-head">Gem</div>
+        <p className="p-6 text-center text-ink-400">Click a gem to see what it does. Double-click to add it.</p>
+      </section>
+    );
+  }
+  const header = art && gem.art && art.backgrounds[gem.art] ? `${art.base}${art.backgrounds[gem.art]}` : undefined;
+  const lines = trimTooltip(tip?.lines ?? []).filter((l) => (l.text ?? "").replace(/\^x[0-9A-Fa-f]{6}|\^\d/g, "").trim() !== gem.tags);
+  const fullGroup = group ? group.gems.filter((x) => x.support).length >= SOCKETS : false;
+  const supportMain = group?.gems.find((x) => !x.support);
+
+  return (
+    <section className="panel w-[360px] flex-none overflow-hidden">
+      <div className="relative h-[150px] flex-none overflow-hidden rounded-t-md border-b border-[#3a3326] bg-[#0b0a08]">
+        {header && <img src={header} alt="" className="absolute inset-0 size-full object-cover opacity-80" />}
+        <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,8,8,.92)_25%,rgba(8,8,8,.2))]" />
+        <div className="relative flex items-center gap-3 p-3">
+          <span className="rounded border border-[#5a4b2c] bg-black p-0.5">
+            <GemIcon art={art} icon={gem.icon} color={gemColor(gem)} size={52} />
+          </span>
+          <div>
+            <div className="font-display text-xl font-bold leading-tight text-[#74cabf]">{gem.name}</div>
+            <div className="font-display text-sm font-semibold uppercase tracking-[.08em] text-[#6f9a98]">{gem.type}</div>
+          </div>
+        </div>
+        <div className="relative px-3 font-display text-[13px] font-semibold uppercase tracking-[.04em] text-[#c9bfa6]">{gem.tags}</div>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2 text-[12.5px] leading-snug">
+        <div className="mb-1 flex flex-wrap gap-x-3 text-ink-300">
+          {gem.tier > 0 && <span>Tier <b className="text-ink-200">{gem.tier}</b></span>}
+          <span>Level <b className="text-ink-200">{Math.min(level, gem.maxLevel)}</b></span>
+        </div>
+        {gem.weapons && <div className="mb-1 text-ink-300">Requires: <b className="text-ink-200">{gem.weapons}</b></div>}
+        {!tip && <div className="text-ink-400">Loading…</div>}
+        {lines.map((l, i) =>
+          l.sep ? <div key={i} className="my-1 border-t border-[#2a261e]" /> : <PobLine key={i} text={l.text ?? ""} big={(l.size ?? 0) >= 20} />,
+        )}
+      </div>
+      <div className="flex flex-none flex-col gap-1.5 border-t border-ink-700 p-2.5">
+        {gem.support ? (
+          group ? (
+            <button className="btn btn-gold" disabled={busy || fullGroup} onClick={() => onSocket(gem, group.index)}>
+              {fullGroup ? "All support sockets are full" : `Socket into ${supportMain?.name ?? group.label}`}
+            </button>
+          ) : (
+            <p className="text-center text-xs text-ink-400">Select one of your skills on the left to socket this support.</p>
+          )
+        ) : (
+          <button className="btn btn-gold" disabled={busy} onClick={() => onAdd(gem)}>Add as new skill (level {Math.min(level, gem.maxLevel)})</button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** Drop PoB's header lines we already show (name, type, tags, tier, level). */
+function trimTooltip(lines: GemTooltip["lines"]) {
+  const out = [...lines];
+  const firstSep = out.findIndex((l) => l.sep);
+  if (firstSep >= 0) out.splice(0, firstSep + 1);
+  return out.filter((l) => {
+    const t = (l.text ?? "").replace(/\^x[0-9A-Fa-f]{6}|\^\d/g, "").trim();
+    return l.sep || !(/^(Tier|Level):/.test(t) || /^\d+ Levels? from Gem/.test(t) || t === "");
+  }).filter((l, i, arr) => !(l.sep && (i === 0 || arr[i - 1].sep)));
+}
+
+const POB_COLORS: Record<string, string> = {
+  "0": "#000000", "1": "#ff4444", "2": "#44ff44", "3": "#8888ff", "4": "#ffff44",
+  "5": "#ff44ff", "6": "#44ffff", "7": "#d0d0d0", "8": "#808080", "9": "#666666",
+};
+
+/** Render a PoB colour-coded string. */
+function PobLine({ text, big }: { text: string; big?: boolean }) {
+  const parts: { color?: string; text: string }[] = [];
+  let color: string | undefined;
+  for (const piece of text.split(/(\^x[0-9A-Fa-f]{6}|\^\d)/)) {
+    if (/^\^x/.test(piece)) color = `#${piece.slice(2)}`;
+    else if (/^\^\d$/.test(piece)) color = POB_COLORS[piece[1]];
+    else if (piece) parts.push({ color, text: piece });
+  }
+  const centered = !/:\s/.test(text.replace(/\^x[0-9A-Fa-f]{6}|\^\d/g, "")) || /Deals|Fires|increased|more|less/.test(text);
+  return (
+    <div className={`${centered ? "text-center" : ""} ${big ? "font-display text-[14px] font-bold uppercase tracking-[.05em]" : ""}`}>
+      {parts.map((p, i) => <span key={i} style={{ color: p.color }}>{p.text.replace(/^\s+/, i === 0 ? "" : " ")}</span>)}
+    </div>
+  );
+}
+
+export type { GemSummary };

@@ -1,6 +1,6 @@
 // Vibe of Exile engine: Path of Building PoE2 running on Lua 5.2 in WebAssembly.
 // Works in browsers, web workers and Node. One Engine = one PoB instance = one build.
-import type { ClassInfo, GemInfo, GemInput, ItemDatabase, Snapshot } from "./types";
+import type { ClassInfo, GemInfo, GemInput, GemTooltip, ItemDatabase, Snapshot, TreeLayout } from "./types";
 export type * from "./types";
 
 type EmscriptenModule = {
@@ -85,7 +85,19 @@ export class Engine {
   exportCode = () => this.call<string>("exportCode");
   snapshot = () => this.call<Snapshot>("snapshot");
   setLevel = (level: number) => this.call<Snapshot>("setLevel", level);
-  allocNode = (nodeId: number) => this.call<Snapshot>("allocNode", nodeId);
+  /** attributeIndex 1 Str, 2 Dex, 3 Int: what attribute nodes on the path give */
+  allocNode = (nodeId: number, attributeIndex?: number) => this.call<Snapshot>("allocNode", nodeId, attributeIndex);
+  deallocNode = (nodeId: number) => this.call<Snapshot>("deallocNode", nodeId);
+  setAttributeNode = (nodeId: number, attributeIndex: number) => this.call<Snapshot>("setAttributeNode", nodeId, attributeIndex);
+  /** nodes a click would allocate (or remove, for an allocated node) */
+  nodePath = (nodeId: number) => this.call<number[]>("nodePath", nodeId);
+  treeLayout = () => this.call<TreeLayout>("treeLayout");
+  gemTooltip = (gem: string, level: number) => this.call<GemTooltip>("gemTooltip", gem, level);
+  addGemToGroup = (group: number, gem: string, level = 20) => this.call<Snapshot>("addGemToGroup", group, gem, level);
+  removeGem = (group: number, gemIndex: number) => this.call<Snapshot>("removeGem", group, gemIndex);
+  setGemLevel = (group: number, gemIndex: number, level: number) => this.call<Snapshot>("setGemLevel", group, gemIndex, level);
+  toggleGem = (group: number, gemIndex: number) => this.call<Snapshot>("toggleGem", group, gemIndex);
+  removeSkillGroup = (group: number) => this.call<Snapshot>("removeSkillGroup", group);
   addItem = (text: string) => this.call<Snapshot>("addItem", text);
   addSkillGroup = (text: string, makeMain = false) => this.call<Snapshot>("addSkillGroup", text, makeMain);
   addSkill = (gems: GemInput[], makeMain = true) => this.call<Snapshot>("addSkill", gems, makeMain);
