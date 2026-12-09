@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { ClassInfo } from "@voe/engine/worker-client";
 import { engine, useBuild } from "../store";
+import { PassiveTree, useArt, useTreeLayout } from "./tree/PassiveTree";
 
 let classesPromise: Promise<ClassInfo[]> | null = null;
 export function useClasses() {
@@ -81,46 +82,90 @@ export function ClassPicker() {
   );
 }
 
-/** Step 5: pick an ascendancy for the chosen class. */
+/** Step 5: pick an ascendancy (portraits like the game), then allocate its tree. */
 export function AscendancyPicker() {
   const snapshot = useBuild((s) => s.snapshot);
   const apply = useBuild((s) => s.apply);
   const busy = useBuild((s) => s.busy);
   const setStep = useBuild((s) => s.setStep);
   const cls = useClasses().find((c) => c.id === snapshot?.classId);
+  const art = useArt("tree");
+  const layout = useTreeLayout();
+  const layoutClass = layout?.classes.find((c) => c.id === snapshot?.classId);
+  const chosen = snapshot && snapshot.ascendClassId > 0;
+
+  const portrait = (name: string) => {
+    const key = layoutClass?.ascendancies.find((a) => a.name === name)?.background?.image;
+    const file = key && art?.backgrounds[key];
+    return file ? `${art!.base}${file}` : undefined;
+  };
 
   return (
-    <section className="panel flex-1">
+    <section className="panel flex-1 overflow-hidden">
       <div className="panel-head">Ascendancy{cls ? ` · ${cls.name}` : ""}</div>
-      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-3">
-        {!cls || snapshot?.classId === 0 ? (
+      {!cls ? (
+        <div className="p-3">
           <Empty>
             Pick a class first.{" "}
             <button className="text-gold-400 hover:underline" onClick={() => setStep("class")}>Go to Class</button>
           </Empty>
-        ) : (
-          <div className="grid auto-rows-min grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2.5">
-            {[{ id: 0, name: "None" }, ...cls.ascendancies].map((a) => {
+        </div>
+      ) : (
+        <>
+          <div className="flex flex-none gap-2 overflow-x-auto border-b border-ink-700 bg-ink-875 p-2">
+            {cls.ascendancies.map((a) => {
               const on = a.id === snapshot?.ascendClassId;
+              const img = portrait(a.name);
               return (
                 <button
                   key={a.id}
                   disabled={busy}
                   aria-pressed={on}
-                  onClick={() => !on && apply(() => engine.selectAscendancy(a.id))}
-                  className={`rounded-md border p-4 text-left ${
-                    on ? "border-gold-400 bg-[#1b1810] shadow-[inset_2px_0_0_var(--color-gold-400)]" : "border-ink-700 bg-ink-850 hover:border-gold-400"
+                  onClick={() => apply(() => engine.selectAscendancy(on ? 0 : a.id))}
+                  title={on ? "Click to clear" : `Choose ${a.name}`}
+                  className={`flex items-center gap-2.5 rounded-md border py-1.5 pl-1.5 pr-4 text-left ${
+                    on ? "border-gold-400 bg-[#1b1810]" : "border-ink-700 bg-ink-850 hover:border-gold-400"
                   }`}
                 >
-                  <div className={`font-display text-lg font-bold ${on ? "text-gold-300" : ""}`}>{a.name}</div>
-                  <div className="text-xs text-ink-400">{a.id === 0 ? "No ascendancy" : on ? "Selected" : "Select"}</div>
+                  <span
+                    className={`size-11 flex-none rounded-full border-2 bg-cover bg-center ${on ? "border-gold-400" : "border-ink-600 grayscale-[.6]"}`}
+                    style={img ? { backgroundImage: `url(${img})` } : undefined}
+                  />
+                  <span>
+                    <span className={`block font-display text-base font-bold leading-tight ${on ? "text-gold-300" : ""}`}>{a.name}</span>
+                    <span className="text-xs text-ink-400">{on ? "Selected" : "Choose"}</span>
+                  </span>
                 </button>
               );
             })}
           </div>
-        )}
-        <Empty>The ascendancy tree, with its notables to allocate, is next on the roadmap.</Empty>
-      </div>
+          {chosen ? (
+            <PassiveTree mode="ascendancy" />
+          ) : (
+            <div className="flex flex-1 items-center justify-center p-6">
+              <div className="grid max-w-3xl grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
+                {cls.ascendancies.map((a) => {
+                  const img = portrait(a.name);
+                  return (
+                    <button
+                      key={a.id}
+                      disabled={busy}
+                      onClick={() => apply(() => engine.selectAscendancy(a.id))}
+                      className="group flex flex-col items-center gap-2"
+                    >
+                      <span
+                        className="size-44 rounded-full border-2 border-ink-600 bg-ink-850 bg-cover bg-center shadow-[0_0_40px_rgba(0,0,0,.6)] transition group-hover:border-gold-400 group-hover:shadow-[0_0_30px_rgba(214,168,74,.35)]"
+                        style={img ? { backgroundImage: `url(${img})` } : undefined}
+                      />
+                      <span className="font-display text-lg font-bold group-hover:text-gold-300">{a.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 }

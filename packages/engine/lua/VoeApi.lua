@@ -103,18 +103,102 @@ function api.addSkillGroupDone(makeMain)
 	return api.snapshot()
 end
 
+-- Edit an existing skill group (index from 1, as in the snapshot).
+local function editGroup(index, fn)
+	local b = build()
+	local group = b.skillsTab.socketGroupList[index]
+	if not group then error("No skill group " .. tostring(index)) end
+	fn(b, group)
+	b.skillsTab:ProcessSocketGroup(group)
+	b.skillsTab:AddUndoState()
+	b.buildFlag = true
+	recalc()
+	return api.snapshot()
+end
+
+function api.addGemToGroup(index, name, level, quality)
+	return editGroup(index, function(_, group)
+		local gemId = data.gems[name] and name or nil
+		table.insert(group.gemList, { nameSpec = gemId and data.gems[name].name or name, gemId = gemId, level = tonumber(level) or 20, quality = tonumber(quality) or 0,
+			enabled = true, count = 1, enableGlobal1 = true, enableGlobal2 = true, corruptLevel = 0 })
+	end)
+end
+
+function api.removeGem(index, gemIndex)
+	return editGroup(index, function(_, group)
+		table.remove(group.gemList, gemIndex)
+	end)
+end
+
+function api.setGemLevel(index, gemIndex, level)
+	return editGroup(index, function(_, group)
+		local gem = group.gemList[gemIndex]
+		if gem then gem.level = tonumber(level) or gem.level end
+	end)
+end
+
+function api.toggleGem(index, gemIndex)
+	return editGroup(index, function(_, group)
+		local gem = group.gemList[gemIndex]
+		if gem then gem.enabled = not gem.enabled end
+	end)
+end
+
+function api.removeSkillGroup(index)
+	local b = build()
+	if not b.skillsTab.socketGroupList[index] then error("No skill group " .. tostring(index)) end
+	table.remove(b.skillsTab.socketGroupList, index)
+	if b.mainSocketGroup >= index then b.mainSocketGroup = math.max(1, b.mainSocketGroup - 1) end
+	b.skillsTab:SetDisplayGroup(nil)
+	b.skillsTab:AddUndoState()
+	b.buildFlag = true
+	recalc()
+	return api.snapshot()
+end
+
 -- Every gem players can pick, for search and autocomplete.
 function api.listGems()
 	local out, seen = {}, {}
-	for _, gem in pairs(data.gems) do
+	for gameId, gem in pairs(data.gems) do
 		local name = gem.name
-		if name and not seen[name] and gem.grantedEffect and not gem.grantedEffect.hidden then
+		local ge = gem.grantedEffect
+		if name and not seen[name] and ge and not ge.hidden then
 			seen[name] = true
-			out[#out + 1] = { name = name, support = gem.grantedEffect.support or false }
+			out[#out + 1] = {
+				id = gameId, name = name, support = ge.support or false, tier = gem.Tier or 0,
+				type = gem.gemType, tags = gem.tagString, weapons = gem.weaponRequirements,
+				str = gem.reqStr or 0, dex = gem.reqDex or 0, int = gem.reqInt or 0,
+				maxLevel = gem.naturalMaxLevel or 20, lineage = ge.isLineage or nil,
+				icon = ge.icon, art = ge.id, description = ge.description, color = ge.color,
+				spirit = (ge.levels and ge.levels[1] and ge.levels[1].spiritReservationFlat) or nil,
+			}
 		end
 	end
 	table.sort(out, function(a, b) return a.name < b.name end)
 	return out
+end
+
+-- PoB's own gem tooltip, as lines with PoB colour codes (^7, ^xRRGGBB). Separators are {sep=true}.
+local GemTooltip
+function api.gemTooltip(nameOrId, level)
+	GemTooltip = GemTooltip or LoadModule("Classes/GemTooltip")
+	local gem = data.gems[nameOrId]
+	if not gem then
+		for _, g in pairs(data.gems) do
+			if g.name == nameOrId then gem = g break end
+		end
+	end
+	if not gem then error("Unknown gem " .. tostring(nameOrId)) end
+	local lines = {}
+	local tooltip = {
+		AddLine = function(_, size, text) lines[#lines + 1] = { size = size, text = text } end,
+		AddSeparator = function() lines[#lines + 1] = { sep = true } end,
+		AddBuildPlannerNote = function() end,
+	}
+	local instance = { gemData = gem, level = level or 1, quality = 0, enabled = true, nameSpec = gem.name }
+	GemTooltip.AddGemTooltip(tooltip, build(), instance, {})
+	local ge = gem.grantedEffect
+	return { lines = lines, description = ge and ge.description or nil }
 end
 
 function api.setMainSocketGroup(index)
@@ -165,7 +249,11 @@ local function skillsSnapshot(b)
 		for _, gem in ipairs(group.gemList) do
 			gems[#gems + 1] = { name = gem.nameSpec, level = gem.level, quality = gem.quality, enabled = gem.enabled ~= false,
 				valid = gem.gemData ~= nil,
-				support = gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.support or false }
+				support = gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.support or false,
+				gemId = gem.gemId, color = gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.color,
+				icon = gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.icon,
+				str = gem.gemData and gem.gemData.reqStr or 0, dex = gem.gemData and gem.gemData.reqDex or 0,
+				int = gem.gemData and gem.gemData.reqInt or 0 }
 		end
 		out[#out + 1] = { index = i, label = group.displayLabel or group.label, enabled = group.enabled ~= false,
 			main = (b.mainSocketGroup == i), gems = gems }
@@ -194,6 +282,17 @@ function api.snapshot()
 		ascendancyName = spec.curAscendClassName,
 		treeVersion = spec.treeVersion,
 		allocatedNodes = nodes,
+		attributeChoices = (function()
+			local out = {}
+			for id, n in pairs(spec.hashOverrides or {}) do
+				if spec.allocNodes[id] then out[#out + 1] = { id = id, name = n.dn, icon = n.icon } end
+			end
+			return out
+		end)(),
+		points = (function()
+			local used, asc = spec:CountAllocNodes()
+			return { used = used, ascendancy = asc, ascendancyMax = 8 }
+		end)(),
 		items = items,
 		skills = skillsSnapshot(b),
 		stats = stats,
@@ -210,16 +309,103 @@ function api.snapshot()
 	}
 end
 
-function api.allocNode(nodeId)
+-- attributeIndex (1 Str, 2 Dex, 3 Int) picks what attribute nodes on the path give, like the game's prompt.
+function api.allocNode(nodeId, attributeIndex)
 	local spec = build().spec
 	local node = spec.nodes[nodeId]
 	if not node then error("Unknown passive node " .. tostring(nodeId)) end
+	if attributeIndex then spec.attributeIndex = attributeIndex end
 	if not node.alloc then
+		if not node.path then error("That passive isn't connected to your tree") end
 		spec:AllocNode(node, node.path)
 		spec:AddUndoState()
 	end
 	recalc()
 	return api.snapshot()
+end
+
+-- Removes the node and everything that was only connected through it.
+function api.deallocNode(nodeId)
+	local spec = build().spec
+	local node = spec.nodes[nodeId]
+	if not node then error("Unknown passive node " .. tostring(nodeId)) end
+	if node.alloc and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+		spec:DeallocNode(node)
+		spec:AddUndoState()
+	end
+	recalc()
+	return api.snapshot()
+end
+
+-- Change which attribute an allocated attribute node gives.
+function api.setAttributeNode(nodeId, attributeIndex)
+	local spec = build().spec
+	spec:SwitchAttributeNode(nodeId, attributeIndex)
+	spec:BuildAllDependsAndPaths()
+	spec:AddUndoState()
+	recalc()
+	return api.snapshot()
+end
+
+-- Hover preview: the nodes that would be allocated (or removed) by clicking this one.
+function api.nodePath(nodeId)
+	local spec = build().spec
+	local node = spec.nodes[nodeId]
+	local out = {}
+	if not node then return out end
+	local list = node.alloc and node.depends or node.path or {}
+	for _, n in ipairs(list) do out[#out + 1] = n.id end
+	return out
+end
+
+-- Static tree geometry for the renderer. Positions are PoB's (game units, origin at the tree centre).
+local layoutCache = {}
+function api.treeLayout()
+	local tree = build().spec.tree
+	if layoutCache[tree.treeVersion] then return layoutCache[tree.treeVersion] end
+	local nodes = {}
+	for id, node in pairs(tree.nodes) do
+		if node.group and node.type ~= "OnlyImage" and node.x then
+			local links = {}
+			for _, c in ipairs(node.connections or {}) do
+				links[#links + 1] = { c.id, c.orbit or 0 }
+			end
+			local opts
+			if node.isAttribute and node.options then
+				opts = {}
+				for _, o in ipairs(node.options) do opts[#opts + 1] = { name = o.name, icon = o.icon } end
+			end
+			nodes[#nodes + 1] = {
+				id = id, x = node.x, y = node.y, type = node.type, name = node.dn, stats = node.sd,
+				icon = node.icon, asc = node.ascendancyName, overlay = node.overlay and {
+					alloc = node.overlay.alloc, path = node.overlay.path, unalloc = node.overlay.unalloc } or nil,
+				group = node.g, orbit = node.o, angle = node.angle, links = links, options = opts,
+				socket = node.containJewelSocket or nil, flavour = node.flavourText,
+				classes = node.classesStart,
+			}
+		end
+	end
+	table.sort(nodes, function(a, b) return a.id < b.id end)
+	local groups = {}
+	for gid, g in pairs(tree.groups) do
+		groups[#groups + 1] = { id = gid, x = g.x, y = g.y }
+	end
+	local classes = {}
+	for classId, class in pairs(tree.classes) do
+		local ascs = {}
+		for i, a in ipairs(class.classes) do
+			ascs[#ascs + 1] = { id = i, name = a.name, startNodeId = a.startNodeId, background = a.background }
+		end
+		classes[#classes + 1] = { id = classId, name = class.name, startNodeId = class.startNodeId,
+			background = class.background, ascendancies = ascs }
+	end
+	local out = {
+		version = tree.treeVersion, orbitRadii = tree.orbitRadii,
+		bounds = { tree.min_x, tree.min_y, tree.max_x, tree.max_y },
+		nodes = nodes, groups = groups, classes = classes,
+	}
+	layoutCache[tree.treeVersion] = out
+	return out
 end
 
 -- Class and ascendancy ------------------------------------------------------------

@@ -34,6 +34,8 @@ git clone --recurse-submodules https://github.com/Momindo/Vibe-of-Exile
 cd Vibe-of-Exile
 pnpm install
 pnpm build:engine      # builds dist/voe-engine.wasm and dist/pob.data
+pnpm build:items       # item database (and item art links) for the web app
+pnpm build:art         # decodes PoB's passive tree and gem textures into WebP sheets (needs: pip install zstandard pillow)
 pnpm dev               # http://localhost:5173
 pnpm test              # engine tests in Node
 ```

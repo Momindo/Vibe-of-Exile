@@ -73,4 +73,43 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
     expect(engine.equipItem(helm.raw, "Helmet").items.map((i) => i.slot)).toContain("Helmet");
     expect(engine.unequip("Helmet").items.map((i) => i.slot)).not.toContain("Helmet");
   });
+
+  it("exports the tree layout and allocates and removes passives with pathing", () => {
+    engine.newBuild();
+    const sorc = engine.listClasses().find((c) => c.name === "Sorceress")!;
+    let snap = engine.selectClass(sorc.id);
+    const layout = engine.treeLayout();
+    expect(layout.nodes.length).toBeGreaterThan(4000);
+    const start = layout.classes.find((c) => c.id === sorc.id)!.startNodeId;
+    // a node two steps from the start: allocating it takes both
+    const byId = new Map(layout.nodes.map((n) => [n.id, n]));
+    const neighbours = (id: number) =>
+      layout.nodes.filter((n) => n.links.some(([o]) => o === id) || byId.get(id)!.links.some(([o]) => o === n.id)).map((n) => n.id);
+    const first = neighbours(start).find((id) => !byId.get(id)!.asc)!;
+    const second = neighbours(first).find((id) => id !== start && !byId.get(id)!.asc && !neighbours(start).includes(id))!;
+    expect(engine.nodePath(second).length).toBe(2);
+    snap = engine.allocNode(second, 3);
+    expect(snap.allocatedNodes).toEqual(expect.arrayContaining([first, second]));
+    expect(snap.points.used).toBe(2);
+    snap = engine.deallocNode(first);
+    expect(snap.allocatedNodes).not.toContain(second);
+  });
+
+  it("describes gems with PoB's tooltip and edits supports in a skill", () => {
+    engine.newBuild();
+    const gems = engine.listGems();
+    const spark = gems.find((g) => g.name === "Spark")!;
+    expect(spark.tier).toBeGreaterThan(0);
+    const tip = engine.gemTooltip(spark.id, 10);
+    expect(tip.lines.some((l) => /Lightning Damage/.test(l.text ?? ""))).toBe(true);
+    let snap = engine.addSkill([{ name: "Spark", level: 10 }], true);
+    const group = snap.skills.at(-1)!.index;
+    const support = gems.find((g) => g.support && g.name === "Admixture")!;
+    snap = engine.addGemToGroup(group, support.id, 1);
+    expect(snap.skills.at(-1)!.gems.map((g) => g.name)).toEqual(["Spark", "Admixture"]);
+    snap = engine.removeGem(group, 2);
+    expect(snap.skills.at(-1)!.gems).toHaveLength(1);
+    snap = engine.removeSkillGroup(group);
+    expect(snap.skills.some((g) => g.label === "Spark")).toBe(false);
+  });
 });
