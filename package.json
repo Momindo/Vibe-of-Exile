@@ -1,0 +1,14 @@
+{
+  "name": "vibe-of-exile",
+  "private": true,
+  "description": "Open-source Path of Exile 2 build planner: Path of Building's depth with a modern UI.",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "scripts": {
+    "build:engine": "pnpm --filter @voe/engine build",
+    "dev": "pnpm --filter @voe/web dev",
+    "build": "pnpm --filter @voe/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

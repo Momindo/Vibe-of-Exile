@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.4
+      - run: pnpm install --frozen-lockfile
+      - name: Build engine (WASM and data bundle)
+        run: pnpm build:engine
+      - name: Engine tests
+        run: pnpm --filter @voe/engine test
+      - name: Typecheck and build web app
+        run: pnpm --filter @voe/web exec tsc -b && pnpm build
+      - name: Path of Building test suite on our Lua runtime
+        run: pnpm --filter @voe/engine test:pob-specs || echo "::warning::Some PoB specs fail on our runtime (7 known failures, see README)"

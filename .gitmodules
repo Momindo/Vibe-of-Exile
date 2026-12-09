@@ -1,0 +1,12 @@
+[submodule "vendor/PathOfBuilding-PoE2"]
+	path = vendor/PathOfBuilding-PoE2
+	url = https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2
+[submodule "vendor/lua"]
+	path = vendor/lua
+	url = https://github.com/atty303/lua.git
+[submodule "vendor/luautf8"]
+	path = vendor/luautf8
+	url = https://github.com/starwing/luautf8.git
+[submodule "vendor/zlib"]
+	path = vendor/zlib
+	url = https://github.com/madler/zlib.git

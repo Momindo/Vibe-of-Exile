@@ -1,0 +1,198 @@
+diff --git a/lparser.c b/lparser.c
+index 09db2be3..5f8e9748 100644
+--- a/lparser.c
++++ b/lparser.c
+@@ -901,9 +901,39 @@ static void suffixedexp (LexState *ls, expdesc *v) {
+        primaryexp { '.' NAME | '[' exp ']' | ':' NAME funcargs | funcargs } */
+   FuncState *fs = ls->fs;
+   int line = ls->linenumber;
++  int optjumps = NO_JUMP;  /* Vibe of Exile: jumps out of a `?.` chain */
++  int optreg = -1;         /* register holding the chain's result */
+   primaryexp(ls, v);
+   for (;;) {
+     switch (ls->t.token) {
++      case '?': {  /* Vibe of Exile: safe navigation `?.NAME` / `?.[exp]` (LuaJIT/SimpleGraphic) */
++        luaX_next(ls);
++        if (ls->t.token != '.')
++          luaX_syntaxerror(ls, "'.' expected after '?'");
++        luaX_next(ls);
++        luaK_exp2nextreg(fs, v);
++        if (optreg < 0) optreg = v->u.info;
++        else if (v->u.info != optreg) {
++          luaK_codeABC(fs, OP_MOVE, optreg, v->u.info, 0);
++          fs->freereg = optreg + 1;
++          v->u.info = optreg;
++        }
++        luaK_codeABC(fs, OP_TEST, optreg, 0, 0);  /* nil or false: skip the rest */
++        luaK_concat(fs, &optjumps, luaK_jump(fs));
++        if (ls->t.token == '[') {
++          expdesc key;
++          luaK_exp2anyregup(fs, v);
++          yindex(ls, &key);
++          luaK_indexed(fs, v, &key);
++        }
++        else {
++          expdesc key;
++          luaK_exp2anyregup(fs, v);
++          checkname(ls, &key);
++          luaK_indexed(fs, v, &key);
++        }
++        break;
++      }
+       case '.': {  /* fieldsel */
+         fieldsel(ls, v);
+         break;
+@@ -928,12 +958,64 @@ static void suffixedexp (LexState *ls, expdesc *v) {
+         funcargs(ls, v, line);
+         break;
+       }
+-      default: return;
++      default: {
++        if (optjumps != NO_JUMP) {  /* Vibe of Exile: land the chain in optreg */
++          luaK_exp2nextreg(fs, v);
++          if (v->u.info != optreg) {
++            luaK_codeABC(fs, OP_MOVE, optreg, v->u.info, 0);
++            fs->freereg = optreg + 1;
++            v->u.info = optreg;
++          }
++          luaK_patchtohere(fs, optjumps);
++        }
++        return;
++      }
+     }
+   }
+ }
+ 
+ 
++/* Vibe of Exile: LuaJIT 2.1 (2026) short function expression.
++**   shortfunc -> `|' [param {`,' param}] `|' `->' (exp | DO block END)
++** The expression form returns exactly one value, as in LuaJIT. */
++static void shortfunc (LexState *ls, expdesc *e, int line) {
++  FuncState new_fs;
++  BlockCnt bl;
++  int nparams = 0;
++  new_fs.f = addprototype(ls);
++  new_fs.f->linedefined = line;
++  open_func(ls, &new_fs, &bl);
++  checknext(ls, '|');
++  new_fs.f->is_vararg = 0;
++  if (ls->t.token != '|') {
++    do {
++      if (ls->t.token == TK_DOTS) { luaX_next(ls); new_fs.f->is_vararg = 1; }
++      else { new_localvar(ls, str_checkname(ls)); nparams++; }
++    } while (!new_fs.f->is_vararg && testnext(ls, ','));
++  }
++  adjustlocalvars(ls, nparams);
++  new_fs.f->numparams = cast_byte(new_fs.nactvar);
++  luaK_reserveregs(&new_fs, new_fs.nactvar);
++  checknext(ls, '|');
++  check_condition(ls, ls->t.token == '-' && ls->current == '>', "'->' expected");
++  luaX_next(ls);  /* skip '-' */
++  luaX_next(ls);  /* skip '>' */
++  if (testnext(ls, TK_DO)) {
++    statlist(ls);
++    new_fs.f->lastlinedefined = ls->linenumber;
++    check_match(ls, TK_END, TK_DO, line);
++  }
++  else {
++    expdesc r;
++    expr(ls, &r);
++    luaK_ret(&new_fs, luaK_exp2anyreg(&new_fs, &r), 1);
++    new_fs.f->lastlinedefined = ls->linenumber;
++  }
++  codeclosure(ls, e);
++  close_func(ls);
++}
++
++
+ static void simpleexp (LexState *ls, expdesc *v) {
+   /* simpleexp -> NUMBER | STRING | NIL | TRUE | FALSE | ... |
+                   constructor | FUNCTION body | suffixedexp */
+@@ -975,6 +1057,10 @@ static void simpleexp (LexState *ls, expdesc *v) {
+       body(ls, v, 0, ls->linenumber);
+       return;
+     }
++    case '|': {  /* Vibe of Exile: short function */
++      shortfunc(ls, v, ls->linenumber);
++      return;
++    }
+     default: {
+       suffixedexp(ls, v);
+       return;
+@@ -1230,6 +1316,45 @@ static void labelstat (LexState *ls, TString *label, int line) {
+ }
+ 
+ 
++/* Vibe of Exile: LuaJIT/SimpleGraphic-style `continue`.
++** Loop bodies end with an implicit label that a bare `continue` jumps to. */
++#define VOE_CONTINUE_LABEL "__voe_continue"
++
++static void loopblock (LexState *ls) {
++  FuncState *fs = ls->fs;
++  Labellist *ll = &ls->dyd->label;
++  BlockCnt bl;
++  int l;
++  enterblock(fs, &bl, 0);
++  statlist(ls);
++  l = newlabelentry(ls, ll, luaS_new(ls->L, VOE_CONTINUE_LABEL),
++                    ls->linenumber, luaK_getlabel(fs));
++  ll->arr[l].nactvar = fs->bl->nactvar;  /* end of block: locals out of scope */
++  findgotos(ls, &ll->arr[l]);
++  leaveblock(fs);
++}
++
++static int iscontinuestat (LexState *ls) {
++  int ahead;
++  if (ls->t.token != TK_NAME || strcmp(getstr(ls->t.seminfo.ts), "continue") != 0)
++    return 0;
++  ahead = luaX_lookahead(ls);
++  /* `continue` used as a plain variable name */
++  return !(ahead == '=' || ahead == ',' || ahead == '.' || ahead == '[' ||
++           ahead == ':' || ahead == '(' || ahead == '{' || ahead == TK_STRING ||
++           ahead == '?');
++}
++
++static void continuestat (LexState *ls) {
++  int line = ls->linenumber;
++  int g;
++  luaX_next(ls);  /* skip `continue` */
++  g = newlabelentry(ls, &ls->dyd->gt, luaS_new(ls->L, VOE_CONTINUE_LABEL),
++                    line, luaK_jump(ls->fs));
++  findlabel(ls, g);
++}
++
++
+ static void whilestat (LexState *ls, int line) {
+   /* whilestat -> WHILE cond DO block END */
+   FuncState *fs = ls->fs;
+@@ -1241,7 +1366,7 @@ static void whilestat (LexState *ls, int line) {
+   condexit = cond(ls);
+   enterblock(fs, &bl, 1);
+   checknext(ls, TK_DO);
+-  block(ls);
++  loopblock(ls);
+   luaK_jumpto(fs, whileinit);
+   check_match(ls, TK_END, TK_WHILE, line);
+   leaveblock(fs);
+@@ -1291,7 +1416,7 @@ static void forbody (LexState *ls, int base, int line, int nvars, int isnum) {
+   enterblock(fs, &bl, 0);  /* scope for declared variables */
+   adjustlocalvars(ls, nvars);
+   luaK_reserveregs(fs, nvars);
+-  block(ls);
++  loopblock(ls);
+   leaveblock(fs);  /* end of scope for declared variables */
+   luaK_patchtohere(fs, prep);
+   if (isnum)  /* numeric for? */
+@@ -1561,6 +1686,12 @@ static void retstat (LexState *ls) {
+ static void statement (LexState *ls) {
+   int line = ls->linenumber;  /* may be needed for error messages */
+   enterlevel(ls);
++  if (iscontinuestat(ls)) {  /* Vibe of Exile: stat -> CONTINUE */
++    continuestat(ls);
++    ls->fs->freereg = ls->fs->nactvar;
++    leavelevel(ls);
++    return;
++  }
+   switch (ls->t.token) {
+     case ';': {  /* stat -> ';' (empty statement) */
+       luaX_next(ls);  /* skip ';' */
