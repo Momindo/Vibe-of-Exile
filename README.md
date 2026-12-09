@@ -1,5 +1,7 @@
 # Vibe of Exile
 
+**Try it:** https://momindo.github.io/Vibe-of-Exile/
+
 An open-source Path of Exile 2 build planner with the depth of [Path of Building](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2) and a modern, easy UI. Runs in the browser, with a desktop app to follow.
 
 ## How it works
