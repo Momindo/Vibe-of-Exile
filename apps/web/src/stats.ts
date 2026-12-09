@@ -21,7 +21,7 @@ export const STAT_GROUPS: StatGroup[] = [
   {
     title: "Offence",
     stats: [
-      { key: "TotalDPS", label: "Hit DPS", format: "dec1", color: "text-gold-400" },
+      { key: "TotalDPS", label: "Hit DPS", format: "dec1", color: "text-gold-300" },
       { key: "TotalDot", label: "Damage over time DPS", format: "dec1", hideZero: true },
       { key: "IgniteDPS", label: "Ignite DPS", format: "dec1", color: "text-fire", hideZero: true },
       { key: "BleedDPS", label: "Bleed DPS", format: "dec1", hideZero: true },

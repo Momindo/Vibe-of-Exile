@@ -70,6 +70,8 @@ export interface BuildWarning {
   missing: number;
   /** what demands it: an item or gem name */
   source?: string;
+  /** what kind of thing demands it */
+  sourceType?: "item" | "gem";
   slot?: string;
 }
 

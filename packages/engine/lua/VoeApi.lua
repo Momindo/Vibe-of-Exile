@@ -151,7 +151,8 @@ local function requirementWarnings(output)
 			local from = src.source == "Item" and src.sourceItem and src.sourceItem.name
 				or src.source == "Gem" and src.sourceGem and src.sourceGem.nameSpec
 				or src.source == "Support Gems" and "your support gems" or nil
-			out[#out + 1] = { kind = "attribute", attribute = key, label = label, required = need, have = have, missing = need - have, source = from }
+			out[#out + 1] = { kind = "attribute", attribute = key, label = label, required = need, have = have, missing = need - have, source = from,
+				sourceType = src.source == "Item" and "item" or src.source and "gem" or nil }
 		end
 	end
 	return out

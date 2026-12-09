@@ -5,6 +5,17 @@ export const engine = new EngineClient();
 
 type Status = "booting" | "ready" | "error";
 
+/** Steps of the guided build flow, in order. */
+export const STEPS = [
+  { id: "class", label: "Class" },
+  { id: "items", label: "Items" },
+  { id: "skills", label: "Skills" },
+  { id: "tree", label: "Passive tree" },
+  { id: "ascendancy", label: "Ascendancy" },
+  { id: "summary", label: "Summary" },
+] as const;
+export type StepId = (typeof STEPS)[number]["id"];
+
 interface BuildState {
   status: Status;
   bootError?: string;
@@ -14,6 +25,8 @@ interface BuildState {
   previous: Snapshot | null;
   busy: boolean;
   lastError?: string;
+  step: StepId;
+  setStep: (step: StepId) => void;
   /** build codes before each change, newest last */
   undoStack: string[];
   /** run a change against the engine; records undo and deltas */
@@ -28,6 +41,8 @@ export const useBuild = create<BuildState>((set, get) => ({
   previous: null,
   busy: false,
   undoStack: [],
+  step: "class",
+  setStep: (step) => set({ step }),
 
   apply: async (change, { undoable = true } = {}) => {
     set({ busy: true, lastError: undefined });
