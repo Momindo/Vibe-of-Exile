@@ -40,6 +40,8 @@ export interface ItemDatabase {
   uniques: DatabaseItem[];
   bases: DatabaseItem[];
   sources?: Record<string, string>;
+  /** gem id -> art path of the gem's item picture (supports have no skill icon) */
+  gemArt?: Record<string, string>;
 }
 
 export interface EquippedItem extends ItemInfo {

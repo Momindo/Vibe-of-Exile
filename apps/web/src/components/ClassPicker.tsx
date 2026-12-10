@@ -27,6 +27,8 @@ export function ClassPicker() {
   const setStep = useBuild((s) => s.setStep);
   const classes = useClasses().filter((c) => c.name);
   const max = Math.max(1, ...classes.flatMap((c) => [c.str, c.dex, c.int]));
+  const art = useArt("tree");
+  const portrait = (key: string) => (art?.backgrounds[key] ? `${art.base}${art.backgrounds[key]}` : undefined);
 
   const pick = async (c: ClassInfo) => {
     if (c.id === snapshot?.classId) return setStep("items");
@@ -42,37 +44,59 @@ export function ClassPicker() {
           You pick an ascendancy later, after the passive tree.
         </span>
       </div>
-      <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-2.5 overflow-y-auto p-3">
+      <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3 overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0%,#191813,#0a0b0e_70%)] p-3">
         {classes.length === 0 && <p className="text-ink-400">Loading classes…</p>}
         {classes.map((c) => {
           const on = c.id === snapshot?.classId;
+          const img = portrait(`Classes${c.name}`);
           return (
             <button
               key={c.id}
               disabled={busy}
               onClick={() => pick(c)}
               aria-pressed={on}
-              className={`group flex flex-col gap-3 rounded-md border p-3.5 text-left transition-colors ${
-                on ? "border-gold-400 bg-[#1b1810] shadow-[inset_2px_0_0_var(--color-gold-400)]" : "border-ink-700 bg-ink-850 hover:border-gold-400"
-              }`}
+              className={`group flex flex-col overflow-hidden rounded-md border text-left transition ${
+                on ? "border-gold-400 shadow-[0_0_24px_rgba(214,168,74,.25)]" : "border-[#3a3326] hover:border-gold-400"
+              } bg-[#0c0b09]`}
             >
-              <div className="flex items-baseline justify-between">
-                <span className={`font-display text-xl font-bold tracking-[.04em] ${on ? "text-gold-300" : "text-ink-200"}`}>{c.name}</span>
-                {on && <span className="text-xs font-semibold text-gold-400">Selected</span>}
+              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#15130e]">
+                {img && (
+                  <img
+                    src={img}
+                    alt=""
+                    className={`absolute inset-0 size-full scale-[1.35] object-cover object-[50%_40%] transition duration-300 ${on ? "" : "brightness-[.8] saturate-[.85] group-hover:brightness-100 group-hover:saturate-100"}`}
+                    draggable={false}
+                  />
+                )}
+                <div className="absolute inset-0 bg-[linear-gradient(180deg,transparent_45%,rgba(8,7,5,.95))]" />
+                <div className="absolute inset-x-0 bottom-0 flex items-end justify-between px-3 pb-2">
+                  <span className={`font-display text-2xl font-bold tracking-[.06em] drop-shadow ${on ? "text-gold-300" : "text-[#eadfc4]"}`}>{c.name}</span>
+                  {on && <span className="mb-1 text-xs font-semibold text-gold-400">Selected</span>}
+                </div>
               </div>
-              <div className="flex flex-col gap-1.5">
-                {ATTR_STYLE.map(([k, label, color]) => (
-                  <div key={k} className="flex items-center gap-2">
-                    <span className="w-8 font-display text-xs font-bold tracking-[.08em]" style={{ color }}>{label}</span>
-                    <div className="h-[5px] flex-1 rounded-full bg-[#232833]">
-                      <div className="h-[5px] rounded-full" style={{ width: `${(c[k] / max) * 100}%`, background: color }} />
+              <div className="flex flex-col gap-2.5 p-3">
+                <div className="flex flex-col gap-1.5">
+                  {ATTR_STYLE.map(([k, label, color]) => (
+                    <div key={k} className="flex items-center gap-2">
+                      <span className="w-8 font-display text-xs font-bold tracking-[.08em]" style={{ color }}>{label}</span>
+                      <div className="h-[5px] flex-1 rounded-full bg-[#232833]">
+                        <div className="h-[5px] rounded-full" style={{ width: `${(c[k] / max) * 100}%`, background: color }} />
+                      </div>
+                      <span className="w-6 text-right text-xs tabular-nums text-ink-300">{c[k]}</span>
                     </div>
-                    <span className="w-6 text-right text-xs tabular-nums text-ink-300">{c[k]}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="text-xs text-ink-400">
-                Ascendancies: {c.ascendancies.map((a) => a.name).join(", ") || "none yet"}
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                  {c.ascendancies.map((a) => {
+                    const ai = portrait(`Classes${a.name}`);
+                    return (
+                      <span key={a.id} className="flex items-center gap-1.5 text-xs text-ink-300">
+                        <span className="size-6 flex-none rounded-full border border-[#3a3326] bg-[#1c1a14] bg-cover bg-center" style={ai ? { backgroundImage: `url(${ai})` } : undefined} />
+                        {a.name}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             </button>
           );
