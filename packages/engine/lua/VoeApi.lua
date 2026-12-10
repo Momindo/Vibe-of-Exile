@@ -14,6 +14,21 @@ local function recalc()
 	return b
 end
 
+-- A gem can't be below its tier: a tier V skill is cut from an uncut gem of level 5 or more.
+local function minGemLevel(gem)
+	if not gem or not gem.grantedEffect or gem.grantedEffect.support then return 1 end
+	return math.max(1, gem.Tier or 1)
+end
+local function clampGemLevel(gem, level)
+	level = math.floor(tonumber(level) or 20)
+	if not gem then return level end
+	return math.max(minGemLevel(gem), math.min(level, gem.naturalMaxLevel or 20))
+end
+local function gemLevelReq(gem, level)
+	local lv = gem and gem.grantedEffect and gem.grantedEffect.levels
+	return lv and lv[level] and lv[level].levelRequirement or 0
+end
+
 function api.newBuild()
 	main:SetMode("BUILD", false, "New build")
 	runCallback("OnFrame")
@@ -85,7 +100,9 @@ function api.addSkill(gems, makeMain)
 	for _, gem in ipairs(gems or {}) do
 		local name = tostring(gem.name or ""):gsub("[\r\n]", "")
 		if name ~= "" then
-			lines[#lines + 1] = string.format("%s %d/%d  1", name, tonumber(gem.level) or 20, tonumber(gem.quality) or 0)
+			local gemData
+			for _, g in pairs(data.gems) do if g.name == name then gemData = g break end end
+			lines[#lines + 1] = string.format("%s %d/%d  1", name, clampGemLevel(gemData, gem.level), tonumber(gem.quality) or 0)
 		end
 	end
 	if #lines == 0 then error("No gems given") end
@@ -119,7 +136,7 @@ end
 function api.addGemToGroup(index, name, level, quality)
 	return editGroup(index, function(_, group)
 		local gemId = data.gems[name] and name or nil
-		table.insert(group.gemList, { nameSpec = gemId and data.gems[name].name or name, gemId = gemId, level = tonumber(level) or 20, quality = tonumber(quality) or 0,
+		table.insert(group.gemList, { nameSpec = gemId and data.gems[name].name or name, gemId = gemId, level = clampGemLevel(gemId and data.gems[name], level), quality = tonumber(quality) or 0,
 			enabled = true, count = 1, enableGlobal1 = true, enableGlobal2 = true, corruptLevel = 0 })
 	end)
 end
@@ -133,7 +150,7 @@ end
 function api.setGemLevel(index, gemIndex, level)
 	return editGroup(index, function(_, group)
 		local gem = group.gemList[gemIndex]
-		if gem then gem.level = tonumber(level) or gem.level end
+		if gem then gem.level = clampGemLevel(gem.gemData, level or gem.level) end
 	end)
 end
 
@@ -168,7 +185,12 @@ function api.listGems()
 				id = gameId, name = name, support = ge.support or false, tier = gem.Tier or 0,
 				type = gem.gemType, tags = gem.tagString, weapons = gem.weaponRequirements,
 				str = gem.reqStr or 0, dex = gem.reqDex or 0, int = gem.reqInt or 0,
-				maxLevel = gem.naturalMaxLevel or 20, lineage = ge.isLineage or nil,
+				maxLevel = gem.naturalMaxLevel or 20, minLevel = minGemLevel(gem), lineage = ge.isLineage or nil,
+				levelReqs = (function()
+					local r = {}
+					for l = 1, gem.naturalMaxLevel or 20 do r[l] = gemLevelReq(gem, l) end
+					return r
+				end)(),
 				icon = ge.icon, art = ge.id, description = ge.description, color = ge.color,
 				spirit = (ge.levels and ge.levels[1] and ge.levels[1].spiritReservationFlat) or nil,
 			}
@@ -218,7 +240,6 @@ local function itemsSnapshot(b)
 			d.slot = slot.slotName
 			d.id = item.id
 			d.fullName = item.name
-			d.raw = nil
 			out[#out + 1] = d
 		end
 	end
@@ -253,7 +274,9 @@ local function skillsSnapshot(b)
 				gemId = gem.gemId, color = gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.color,
 				icon = gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.icon,
 				str = gem.gemData and gem.gemData.reqStr or 0, dex = gem.gemData and gem.gemData.reqDex or 0,
-				int = gem.gemData and gem.gemData.reqInt or 0 }
+				int = gem.gemData and gem.gemData.reqInt or 0,
+				tier = gem.gemData and gem.gemData.Tier or 0, minLevel = minGemLevel(gem.gemData),
+				levelReq = gemLevelReq(gem.gemData, gem.level) }
 		end
 		out[#out + 1] = { index = i, label = group.displayLabel or group.label, enabled = group.enabled ~= false,
 			main = (b.mainSocketGroup == i), gems = gems }
@@ -302,6 +325,15 @@ function api.snapshot()
 				if it.req and it.req.level > b.characterLevel then
 					w[#w + 1] = { kind = "level", label = "Level", required = it.req.level, have = b.characterLevel,
 						missing = it.req.level - b.characterLevel, source = it.fullName, slot = it.slot }
+				end
+			end
+			for _, group in ipairs(b.skillsTab.socketGroupList) do
+				for _, gem in ipairs(group.gemList) do
+					local need = gemLevelReq(gem.gemData, gem.level)
+					if gem.enabled ~= false and need > b.characterLevel then
+						w[#w + 1] = { kind = "level", label = "Level", required = need, have = b.characterLevel,
+							missing = need - b.characterLevel, source = gem.nameSpec .. " (gem level " .. gem.level .. ")", sourceType = "gem" }
+					end
 				end
 			end
 			return w
@@ -535,9 +567,179 @@ describeItem = function(item)
 		variants = variants,
 		variant = variants and item.variant or nil,
 		sockets = item.itemSocketCount,
+		socketLimit = base.socketLimit,
+		runes = (item.itemSocketCount or 0) > 0 and item.runes or nil,
+		runeLines = currentLines(item, item.runeModLines),
+		quality = item.quality,
 		-- text PoB parses back into this exact item (pass to addItem to equip it)
 		raw = item:BuildRaw(),
 	}
+end
+
+-- Item editor -----------------------------------------------------------------------
+-- Read item text (database raw, PoB format or copied from the game) into an item, crafting its affixes.
+local function readItem(raw)
+	local ok, item = pcall(function() return new("Item"):Item(raw) end)
+	if not ok or not item or not item.base then error("Could not read that item. Copy it in game with Ctrl+C and paste it here.") end
+	if item.crafted then
+		item:Craft()
+		item:BuildAndParseRaw()
+	end
+	return item
+end
+
+local function modLabel(mod)
+	local parts = {}
+	for i, line in ipairs(mod) do
+		parts[i] = line:gsub("%(%-?[%d%.]+%-%-?[%d%.]+%)", "#"):gsub("%d+%.?%d*", "#")
+	end
+	return table.concat(parts, " / ")
+end
+
+-- Affixes that can roll on a base, grouped like the game's tiers: one series per stat, best tier first.
+local poolCache = {}
+local function affixPools(item)
+	if not item.affixes then return { prefix = {}, suffix = {} } end
+	local key = item.baseName
+	if poolCache[key] then return poolCache[key] end
+	local bySeries, out = {}, { prefix = {}, suffix = {} }
+	for modId, mod in pairs(item.affixes) do
+		if (mod.type == "Prefix" or mod.type == "Suffix") and item:GetModSpawnWeight(mod) > 0 then
+			local sk = mod.type .. ":" .. table.concat(mod.statOrder or {}, ",") .. ":" .. tostring(mod.group)
+			local series = bySeries[sk]
+			if not series then
+				series = { type = mod.type, group = mod.group, label = modLabel(mod), tiers = {}, order = (mod.statOrder or {})[1] or 0 }
+				bySeries[sk] = series
+				table.insert(out[mod.type:lower()], series)
+			end
+			table.insert(series.tiers, { id = modId, level = mod.level or 0, affix = mod.affix, text = table.concat(mod, " / ") })
+		end
+	end
+	for _, list in pairs(out) do
+		for _, series in ipairs(list) do
+			table.sort(series.tiers, function(a, b) return a.level > b.level end)
+			for i, t in ipairs(series.tiers) do t.tier = i end
+		end
+		table.sort(list, function(a, b) if a.order ~= b.order then return a.order < b.order end return a.label < b.label end)
+	end
+	poolCache[key] = out
+	return out
+end
+
+-- Runes, soul cores and other augments that fit this item's sockets, with what they add here.
+local runeCache = {}
+local function runeOptions(item)
+	local baseType, specificType = item:GetSocketedAugmentTypes()
+	local key = tostring(baseType) .. "|" .. tostring(specificType)
+	if runeCache[key] then return runeCache[key] end
+	local out = {}
+	for name, rune in pairs(data.itemMods.Runes) do
+		local mod = (specificType and rune[specificType]) or (baseType and rune[baseType])
+		if mod then
+			local lines = {}
+			for i, line in ipairs(mod) do lines[i] = line end
+			out[#out + 1] = { name = name, type = mod.type, lines = lines, level = mod.levelReq or 0 }
+		end
+	end
+	table.sort(out, function(a, b) if a.type ~= b.type then return a.type < b.type end if a.level ~= b.level then return a.level < b.level end return a.name < b.name end)
+	runeCache[key] = out
+	return out
+end
+
+local function affixList(list, limit)
+	local out = {}
+	for i = 1, limit do
+		local a = list[i]
+		out[i] = (a and a.modId ~= "None") and { modId = a.modId, range = a.range or 0.5 } or false
+	end
+	return out
+end
+
+-- Everything the item editor needs: the item's current state, the affixes and augments it can take.
+function api.itemEditor(raw)
+	local item = readItem(raw)
+	local implicits = currentLines(item, item.implicitModLines)
+	if #implicits == 0 and item.base.implicit and #item.implicitModLines == 0 then
+		for line in tostring(item.base.implicit):gmatch("[^\n]+") do implicits[#implicits + 1] = line end
+	end
+	local custom = {}
+	for _, ml in ipairs(item.explicitModLines) do
+		if (not item.crafted or ml.custom) and (not ml.variantList or ml.variantList[item.variant]) then custom[#custom + 1] = ml.line end
+	end
+	return {
+		item = describeItem(item),
+		base = item.baseName,
+		rarity = item.rarity,
+		name = item.title,
+		quality = item.quality or 0,
+		crafted = item.crafted or false,
+		canCraft = item.affixes ~= nil and item.rarity ~= "UNIQUE",
+		prefixes = item.crafted and affixList(item.prefixes, 3) or {},
+		suffixes = item.crafted and affixList(item.suffixes, 3) or {},
+		implicits = implicits,
+		custom = custom,
+		sockets = item.itemSocketCount or 0,
+		socketLimit = item.base.socketLimit or 0,
+		runes = item.runes or {},
+		pools = affixPools(item),
+		runeOptions = (item.base.socketLimit or 0) > 0 and runeOptions(item) or {},
+	}
+end
+
+-- Names of every rune, soul core, idol and other augment (for the art lookup).
+function api.listRuneNames()
+	local out = {}
+	for name in pairs(data.itemMods.Runes) do out[#out + 1] = name end
+	table.sort(out)
+	return out
+end
+
+-- Build an item from the editor's fields; returns it described, with `raw` to equip it.
+-- spec: { base, rarity, name, quality, prefixes = {{modId, range}}, suffixes, implicits = {lines}, custom = {lines}, sockets, runes = {names} }
+function api.craftItem(spec)
+	local rarity = (spec.rarity or "NORMAL"):upper()
+	local lines = { "Rarity: " .. rarity }
+	local function clean(text) return (tostring(text or ""):gsub("[\r\n]", " ")) end
+	if (rarity == "RARE" or rarity == "UNIQUE") and spec.name and spec.name ~= "" then lines[#lines + 1] = clean(spec.name) end
+	lines[#lines + 1] = clean(spec.base)
+	local affixes = {}
+	if rarity == "MAGIC" or rarity == "RARE" then
+		local limit = rarity == "MAGIC" and 1 or 3
+		for _, kind in ipairs({ "Prefix", "Suffix" }) do
+			local list = spec[kind:lower() .. "es"] or {}
+			for i = 1, limit do
+				local a = list[i]
+				if type(a) == "table" and a.modId and a.modId ~= "" then
+					affixes[#affixes + 1] = string.format("%s: {range:%s}%s", kind, tostring(math.max(0, math.min(1, tonumber(a.range) or 0.5))), clean(a.modId))
+				end
+			end
+		end
+	end
+	if #affixes > 0 then
+		lines[#lines + 1] = "Crafted: true"
+		for _, l in ipairs(affixes) do lines[#lines + 1] = l end
+	end
+	if tonumber(spec.quality) and tonumber(spec.quality) > 0 then lines[#lines + 1] = "Quality: " .. math.floor(tonumber(spec.quality)) end
+	local sockets = math.floor(tonumber(spec.sockets) or 0)
+	if sockets > 0 then
+		local s = {}
+		for i = 1, sockets do s[i] = "S" end
+		lines[#lines + 1] = "Sockets: " .. table.concat(s, " ")
+		for i = 1, sockets do
+			local r = spec.runes and spec.runes[i]
+			lines[#lines + 1] = "Rune: " .. ((type(r) == "string" and r ~= "" and data.itemMods.Runes[r]) and r or "None")
+		end
+	end
+	local implicits = spec.implicits or {}
+	lines[#lines + 1] = "Implicits: " .. #implicits
+	for _, l in ipairs(implicits) do lines[#lines + 1] = clean(l) end
+	for _, l in ipairs(spec.custom or {}) do
+		l = clean(l):gsub("^%s+", ""):gsub("%s+$", "")
+		if l ~= "" then lines[#lines + 1] = "{custom}" .. l end
+	end
+	local item = readItem(table.concat(lines, "\n"))
+	if item.runes and #item.runes > 0 then item:UpdateRunes() item:BuildAndParseRaw() end
+	return describeItem(item)
 end
 
 -- Every unique and every base item PoB knows, with current stats.
