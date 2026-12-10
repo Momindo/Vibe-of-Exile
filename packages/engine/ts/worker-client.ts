@@ -1,5 +1,5 @@
 // Main-thread client for the engine worker. Every call returns a promise; calls run in order.
-import type { ClassInfo, GemInfo, GemInput, GemTooltip, ItemDatabase, Snapshot, TreeLayout } from "./types";
+import type { ClassInfo, CraftSpec, DatabaseItem, GemInfo, GemInput, GemTooltip, ItemDatabase, ItemEditorState, Snapshot, TreeLayout } from "./types";
 export type * from "./types";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -50,6 +50,10 @@ export class EngineClient {
   setGemLevel = (group: number, gemIndex: number, level: number) => this.call<Snapshot>("setGemLevel", group, gemIndex, level);
   toggleGem = (group: number, gemIndex: number) => this.call<Snapshot>("toggleGem", group, gemIndex);
   removeSkillGroup = (group: number) => this.call<Snapshot>("removeSkillGroup", group);
+  /** Read item text (database raw, PoB or game Ctrl+C) into the item editor's fields. */
+  itemEditor = (raw: string) => this.call<ItemEditorState>("itemEditor", raw);
+  /** Build an item from the editor's fields; the result's raw can be equipped. */
+  craftItem = (spec: CraftSpec) => this.call<DatabaseItem>("craftItem", spec);
   addItem = (text: string) => this.call<Snapshot>("addItem", text);
   addSkillGroup = (text: string, makeMain = false) => this.call<Snapshot>("addSkillGroup", text, makeMain);
   addSkill = (gems: GemInput[], makeMain = true) => this.call<Snapshot>("addSkill", gems, makeMain);

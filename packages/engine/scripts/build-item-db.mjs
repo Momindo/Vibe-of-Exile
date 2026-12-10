@@ -43,7 +43,9 @@ async function getJson(url) {
 let artByUnique = new Map();
 let artByBase = new Map();
 const gemArt = {};
+const runeArt = {};
 const gems = engine.call("listGems");
+const runeNames = engine.call("listRuneNames");
 try {
   const [uniques, bases] = await Promise.all([getJson(`${repoe}/uniques.min.json`), getJson(`${repoe}/base_items.min.json`)]);
   for (const u of Object.values(uniques)) {
@@ -68,6 +70,12 @@ try {
   console.log(`RePoE: art for ${Object.keys(gemArt).length} of ${gems.length} gems; no art for e.g. ${missed.slice(0, 12).join(", ")}`);
   const sample = Object.entries(bases).filter(([id]) => /Support/.test(id)).slice(0, 3);
   console.log("RePoE support entries look like:", JSON.stringify(sample.map(([id, b]) => [id, b.name, b.item_class, b.visual_identity?.dds_file])));
+  const runeByName = new Map(Object.values(bases).filter((b) => b.visual_identity?.dds_file).map((b) => [b.name, b.visual_identity.dds_file]));
+  for (const n of runeNames) {
+    const dds = runeByName.get(n);
+    if (dds) runeArt[n] = dds.replace(/\.dds$/i, ".webp");
+  }
+  console.log(`RePoE: art for ${Object.keys(runeArt).length} of ${runeNames.length} runes and augments; missing e.g. ${runeNames.filter((n) => !runeArt[n]).slice(0, 8).join(", ")}`);
   for (const b of Object.values(bases)) {
     if (b.domain === "item" && b.visual_identity?.dds_file && !artByBase.has(b.name)) artByBase.set(b.name, b.visual_identity.dds_file);
   }
@@ -90,7 +98,7 @@ console.log(`Art matched for ${withArt} of ${db.uniques.length + db.bases.length
 
 // 3. Optionally mirror the icons.
 if (iconDir) {
-  const paths = [...new Set([...db.uniques, ...db.bases].map((i) => i.icon).concat(Object.values(gemArt)).filter(Boolean))];
+  const paths = [...new Set([...db.uniques, ...db.bases].map((i) => i.icon).concat(Object.values(gemArt), Object.values(runeArt)).filter(Boolean))];
   let done = 0, failed = 0;
   const queue = [...paths];
   async function worker() {
@@ -113,6 +121,7 @@ if (iconDir) {
 }
 
 db.gemArt = gemArt;
+db.runeArt = runeArt;
 db.generatedAt = new Date().toISOString();
 db.sources = {
   stats: `Path of Building Community (PoE2) ${db.pobVersion}, MIT`,

@@ -72,7 +72,8 @@ export function SkillsScreen() {
   const treeArt = useArt("tree");
   const [query, setQuery] = useState("");
   const [colors, setColors] = useState<number[]>([]);
-  const [level, setLevel] = useState(20);
+  /** 0 = the highest gem level your character level allows */
+  const [level, setLevel] = useState(0);
   const [selected, setSelected] = useState<GemInfo | null>(null);
   const [group, setGroup] = useState<number | null>(null);
 
@@ -113,15 +114,16 @@ export function SkillsScreen() {
   const TABS: Tab[] = [...GEM_CLASSES, "General", "All", "Supports"];
 
   if (!snapshot) return null;
+  const charLevel = snapshot.level;
   const used = new Set(snapshot.skills.flatMap((g) => g.gems.map((x) => x.name)));
   const supportsIn = (g: SkillGroupSummary) => g.gems.filter((x) => x.support);
 
   const addSkill = async (gem: GemInfo) => {
-    if (await apply(() => engine.addSkill([{ name: gem.name, level }], snapshot.skills.length === 0))) {
+    if (await apply(() => engine.addSkill([{ name: gem.name, level: gemLevel(gem, level) }], snapshot.skills.length === 0))) {
       setGroup(useBuild.getState().snapshot?.skills.at(-1)?.index ?? null);
     }
   };
-  const socket = (gem: GemInfo, into: number) => apply(() => engine.addGemToGroup(into, gem.id, level));
+  const socket = (gem: GemInfo, into: number) => apply(() => engine.addGemToGroup(into, gem.id, gemLevel(gem, level)));
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 gap-2">
@@ -152,7 +154,26 @@ export function SkillsScreen() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-display text-[15px] font-bold leading-tight text-[#e8d3a0]">{main?.name ?? g.label}</div>
-                    <div className="text-xs text-ink-400">Level {main?.level ?? "?"}{g.main && <span className="ml-1.5 text-gold-400">★ Main skill</span>}</div>
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 whitespace-nowrap text-xs text-ink-400">
+                      {main ? (
+                        <label className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                          Level
+                          <select
+                            value={main.level}
+                            disabled={busy}
+                            aria-label={`${main.name} gem level`}
+                            onChange={(e) => apply(() => engine.setGemLevel(g.index, g.gems.indexOf(main) + 1, Number(e.target.value)))}
+                            className={`field h-[20px] bg-[#161a23] px-0.5 text-xs ${main.levelReq > charLevel ? "border-danger text-danger" : ""}`}
+                          >
+                            {levelRange(main.minLevel, byName.get(main.name)?.maxLevel ?? 20).map((l) => (
+                              <option key={l} value={l}>{l}</option>
+                            ))}
+                          </select>
+                        </label>
+                      ) : "Level ?"}
+                      {main && main.levelReq > charLevel && <span className="font-semibold text-danger" title={`Gem level ${main.level} needs character level ${main.levelReq}`}>needs {main.levelReq}</span>}
+                      {g.main && <span className="text-gold-400">★ Main</span>}
+                    </div>
                   </div>
                   <button
                     className="text-ink-500 hover:text-danger"
@@ -223,7 +244,8 @@ export function SkillsScreen() {
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search gems or tags, e.g. lightning" aria-label="Search gems" className="field h-[26px] min-w-0 flex-1" />
           <label className="flex items-center gap-1 text-xs text-ink-400">
             Gem level
-            <select value={level} onChange={(e) => setLevel(Number(e.target.value))} className="field h-[26px] bg-[#161a23] px-1" aria-label="Gem level">
+            <select title="Gems can't go below their tier: a tier V skill starts at level 5" value={level} onChange={(e) => setLevel(Number(e.target.value))} className="field h-[26px] bg-[#161a23] px-1" aria-label="Gem level">
+              <option value={0}>Best for my level</option>
               {Array.from({ length: 20 }, (_, i) => i + 1).map((l) => <option key={l} value={l}>{l}</option>)}
             </select>
           </label>
@@ -280,7 +302,9 @@ export function SkillsScreen() {
                         <GemIcon art={art} icon={g.icon} gemId={g.id} color={gemColor(g)} size={48} />
                       </span>
                       <span className="line-clamp-2 font-display text-[12.5px] font-bold uppercase leading-[1.1] tracking-[.03em] text-[#d9cdb2]">{g.name}</span>
-                      <span className="text-[10px] text-ink-400">Level {Math.min(level, g.maxLevel)}</span>
+                      <span className={`text-[10px] ${reqFor(g, level) > charLevel ? "font-semibold text-danger" : "text-ink-400"}`}>
+                        Level {gemLevel(g, level)}{reqFor(g, level) > charLevel ? ` · needs ${reqFor(g, level)}` : ""}
+                      </span>
                       {used.has(g.name) && <span className="absolute left-1 top-1 size-2 rounded-full bg-gold-400" title="In your build" />}
                     </button>
                   );
@@ -293,7 +317,7 @@ export function SkillsScreen() {
       </section>
 
       {/* Gem detail ----------------------------------------------------------------------- */}
-      <GemDetail gem={selected} level={level} art={art} group={groupObj} onAdd={addSkill} onSocket={socket} busy={busy} byName={byName} />
+      <GemDetail gem={selected} level={level} charLevel={charLevel} art={art} group={groupObj} onAdd={addSkill} onSocket={socket} busy={busy} byName={byName} />
     </div>
   );
 }
@@ -301,6 +325,7 @@ export function SkillsScreen() {
 function GemDetail({
   gem,
   level,
+  charLevel,
   art,
   group,
   onAdd,
@@ -309,6 +334,7 @@ function GemDetail({
 }: {
   gem: GemInfo | null;
   level: number;
+  charLevel: number;
   art: ArtSet | null | undefined;
   group: SkillGroupSummary | null;
   onAdd: (g: GemInfo) => void;
@@ -321,7 +347,7 @@ function GemDetail({
     setTip(null);
     if (!gem) return;
     let live = true;
-    engine.gemTooltip(gem.id, Math.min(level, gem.maxLevel)).then((t) => live && setTip(t), () => {});
+    engine.gemTooltip(gem.id, gemLevel(gem, level)).then((t) => live && setTip(t), () => {});
     return () => {
       live = false;
     };
@@ -359,7 +385,13 @@ function GemDetail({
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 py-2 text-[12.5px] leading-snug">
         <div className="mb-1 flex flex-wrap gap-x-3 text-ink-300">
           {gem.tier > 0 && <span>Tier <b className="text-ink-200">{gem.tier}</b></span>}
-          <span>Level <b className="text-ink-200">{Math.min(level, gem.maxLevel)}</b></span>
+          <span>Level <b className="text-ink-200">{gemLevel(gem, level)}</b></span>
+          {gem.minLevel > 1 && <span>Min level <b className="text-ink-200">{gem.minLevel}</b></span>}
+          {reqFor(gem, level) > 0 && (
+            <span className={reqFor(gem, level) > charLevel ? "font-semibold text-danger" : ""}>
+              Requires character level <b className={reqFor(gem, level) > charLevel ? "" : "text-ink-200"}>{reqFor(gem, level)}</b>
+            </span>
+          )}
         </div>
         {gem.weapons && <div className="mb-1 text-ink-300">Requires: <b className="text-ink-200">{gem.weapons}</b></div>}
         {!tip && <div className="text-ink-400">Loading…</div>}
@@ -377,11 +409,31 @@ function GemDetail({
             <p className="text-center text-xs text-ink-400">Select one of your skills on the left to socket this support.</p>
           )
         ) : (
-          <button className="btn btn-gold" disabled={busy} onClick={() => onAdd(gem)}>Add as new skill (level {Math.min(level, gem.maxLevel)})</button>
+          <button className="btn btn-gold" disabled={busy} onClick={() => onAdd(gem)}>Add as new skill (level {gemLevel(gem, level)})</button>
         )}
       </div>
     </section>
   );
+}
+
+/** A gem can't go below its tier (tier V skills start at gem level 5) or above its max level. */
+function gemLevel(g: Pick<GemInfo, "minLevel" | "maxLevel" | "levelReqs">, level: number) {
+  const min = g.minLevel ?? 1;
+  if (level === 0) {
+    // best for the character: the highest gem level whose requirement is met, never below the tier
+    const cl = useBuild.getState().snapshot?.level ?? 1;
+    let best = min;
+    for (let l = min; l <= g.maxLevel; l++) if ((g.levelReqs?.[l - 1] ?? 0) <= cl) best = l;
+    return best;
+  }
+  return Math.max(min, Math.min(level, g.maxLevel));
+}
+/** Character level a gem needs at the level it would be added at. */
+function reqFor(g: GemInfo, level: number) {
+  return g.levelReqs?.[gemLevel(g, level) - 1] ?? 0;
+}
+function levelRange(min: number, max: number) {
+  return Array.from({ length: Math.max(1, max - min + 1) }, (_, i) => min + i);
 }
 
 /** Drop PoB's header lines we already show (name, type, tags, tier, level). */

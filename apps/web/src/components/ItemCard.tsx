@@ -1,12 +1,12 @@
 import type { ItemInfo, Snapshot } from "@voe/engine/worker-client";
-import { RARITY_BORDER, RARITY_TEXT, weaponDps } from "../data/items";
+import { RARITY_BORDER, RARITY_TEXT, iconUrl, weaponDps } from "../data/items";
 import { ItemIcon } from "./ItemIcon";
 
 const nf1 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const nf2 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 /** In-game style item description: name header, properties, requirements, mods. */
-export function ItemCard({ item, icon, snapshot }: { item: ItemInfo; icon?: string; snapshot?: Snapshot | null }) {
+export function ItemCard({ item, icon, snapshot, runeArt }: { item: ItemInfo; icon?: string; snapshot?: Snapshot | null; runeArt?: Record<string, string> }) {
   const w = item.weapon;
   const a = item.armour;
   const unique = item.rarity === "UNIQUE";
@@ -18,6 +18,7 @@ export function ItemCard({ item, icon, snapshot }: { item: ItemInfo; icon?: stri
       </div>
       <div className="flex flex-col gap-2 px-3 py-2">
         {icon && <ItemIcon icon={icon} alt="" frame={false} className="mx-auto h-24 w-24" />}
+        {(item.runes?.length ?? 0) > 0 && <Sockets runes={item.runes!} runeArt={runeArt} className="justify-center" />}
         <div className="text-ink-400">
           <div>{item.type}</div>
           {w && (
@@ -41,6 +42,12 @@ export function ItemCard({ item, icon, snapshot }: { item: ItemInfo; icon?: stri
           )}
         </div>
         <Requirements item={item} snapshot={snapshot} />
+        {(item.runeLines?.length ?? 0) > 0 && (
+          <>
+            <Sep />
+            {item.runeLines!.map((l, i) => <div key={i} className="text-[#b9c9ff]">{l}</div>)}
+          </>
+        )}
         {item.implicits.length > 0 && (
           <>
             <Sep />
@@ -54,6 +61,28 @@ export function ItemCard({ item, icon, snapshot }: { item: ItemInfo; icon?: stri
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Rune sockets like the game: a dark ring, filled with the socketed rune's art. */
+export function Sockets({ runes, runeArt, size = 26, className = "" }: { runes: string[]; runeArt?: Record<string, string>; size?: number; className?: string }) {
+  return (
+    <div className={`flex gap-1 ${className}`}>
+      {runes.map((r, i) => {
+        const filled = r && r !== "None";
+        const src = filled ? iconUrl(runeArt?.[r]) : undefined;
+        return (
+          <span
+            key={i}
+            title={filled ? r : "Empty socket"}
+            className={`flex flex-none items-center justify-center overflow-hidden rounded-full border-2 ${filled ? "border-[#5b7fd6] bg-[radial-gradient(circle,#24345e,#0b0f1c)]" : "border-[#4a4436] bg-[radial-gradient(circle,#15130f,#050505)]"} shadow-[inset_0_0_6px_rgba(0,0,0,.9)]`}
+            style={{ width: size, height: size }}
+          >
+            {src ? <img src={src} alt="" className="size-[85%] object-contain" draggable={false} /> : filled ? <span className="size-2 rounded-full bg-[#8fb0ff]" /> : null}
+          </span>
+        );
+      })}
     </div>
   );
 }
