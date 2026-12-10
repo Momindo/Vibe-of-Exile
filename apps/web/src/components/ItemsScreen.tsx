@@ -76,6 +76,7 @@ export function ItemsScreen() {
                 name={s}
                 item={bySlot.get(s)}
                 icon={bySlot.get(s) ? findIcon(db, bySlot.get(s)!) : undefined}
+                ghost={ghostIcon(db, s)}
                 selected={s === slot}
                 short={bySlot.get(s) ? itemShortfalls(bySlot.get(s)!, snapshot).length > 0 : false}
                 style={{ gridColumn: col, gridRow: row }}
@@ -116,10 +117,26 @@ export function ItemsScreen() {
   );
 }
 
+/** A faded game picture of a typical item for an empty slot, like the game's inventory silhouettes. */
+const GHOST_BASE: Record<string, string> = {
+  "Weapon 1": "Staff", "Weapon 2": "Focus", Helmet: "Helmet", "Body Armour": "Body Armour", Gloves: "Gloves",
+  Boots: "Boots", Amulet: "Amulet", "Ring 1": "Ring", "Ring 2": "Ring", Belt: "Belt",
+  "Flask 1": "Flask", "Flask 2": "Flask", "Charm 1": "Charm", "Charm 2": "Charm", "Charm 3": "Charm",
+};
+function ghostIcon(db: ReturnType<typeof useItemDatabase>["db"], slot: string): string | undefined {
+  const type = GHOST_BASE[slot];
+  if (!db || !type) return undefined;
+  const pool = db.bases.filter((b) => b.type === type && b.icon);
+  if (slot === "Flask 2") return (pool.find((b) => /Mana/.test(b.name)) ?? pool[0])?.icon;
+  if (slot === "Flask 1") return (pool.find((b) => /Life/.test(b.name)) ?? pool[0])?.icon;
+  return pool[0]?.icon;
+}
+
 function Slot({
   name,
   item,
   icon,
+  ghost,
   selected,
   short,
   style,
@@ -128,6 +145,7 @@ function Slot({
   name: string;
   item?: EquippedItem;
   icon?: string;
+  ghost?: string;
   selected: boolean;
   short: boolean;
   style: React.CSSProperties;
@@ -150,7 +168,11 @@ function Slot({
       {item ? (
         <ItemIcon icon={icon} alt="" rarity={item.rarity} frame={false} className="size-full p-0.5" />
       ) : (
-        <span className="px-0.5 text-center text-[10px] leading-tight text-ink-500">{label}</span>
+        ghost ? (
+          <ItemIcon icon={ghost} alt="" frame={false} className="size-full p-1 opacity-[.18] grayscale" />
+        ) : (
+          <span className="px-0.5 text-center text-[10px] leading-tight text-ink-500">{label}</span>
+        )
       )}
       {item && <span className={`sr-only ${RARITY_TEXT[item.rarity] ?? ""}`}>{item.name}</span>}
       {short && (

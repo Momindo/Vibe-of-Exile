@@ -42,11 +42,19 @@ async function getJson(url) {
 }
 let artByUnique = new Map();
 let artByBase = new Map();
+const gemArt = {};
+const gems = engine.call("listGems");
 try {
   const [uniques, bases] = await Promise.all([getJson(`${repoe}/uniques.min.json`), getJson(`${repoe}/base_items.min.json`)]);
   for (const u of Object.values(uniques)) {
     if (u.visual_identity?.dds_file && !u.is_alternate_art) artByUnique.set(u.name, u.visual_identity.dds_file);
   }
+  // Gem art (the gem's own item picture), keyed by PoB gem id, which is the game's metadata id.
+  for (const g of gems) {
+    const dds = bases[g.id]?.visual_identity?.dds_file;
+    if (dds) gemArt[g.id] = dds.replace(/\.dds$/i, ".webp");
+  }
+  console.log(`RePoE: art for ${Object.keys(gemArt).length} of ${gems.length} gems`);
   for (const b of Object.values(bases)) {
     if (b.domain === "item" && b.visual_identity?.dds_file && !artByBase.has(b.name)) artByBase.set(b.name, b.visual_identity.dds_file);
   }
@@ -69,7 +77,7 @@ console.log(`Art matched for ${withArt} of ${db.uniques.length + db.bases.length
 
 // 3. Optionally mirror the icons.
 if (iconDir) {
-  const paths = [...new Set([...db.uniques, ...db.bases].map((i) => i.icon).filter(Boolean))];
+  const paths = [...new Set([...db.uniques, ...db.bases].map((i) => i.icon).concat(Object.values(gemArt)).filter(Boolean))];
   let done = 0, failed = 0;
   const queue = [...paths];
   async function worker() {
@@ -91,6 +99,7 @@ if (iconDir) {
   console.log(`Icons: ${done} saved, ${failed} failed -> ${iconDir}`);
 }
 
+db.gemArt = gemArt;
 db.generatedAt = new Date().toISOString();
 db.sources = {
   stats: `Path of Building Community (PoE2) ${db.pobVersion}, MIT`,

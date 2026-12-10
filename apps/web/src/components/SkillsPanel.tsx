@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import type { GemInfo, GemSummary, GemTooltip, SkillGroupSummary } from "@voe/engine/worker-client";
 import { spriteStyle, type ArtSet } from "../data/art";
+import { iconUrl } from "../data/items";
+import { GEM_CLASSES, gemClass, type GemClass } from "../data/gemClasses";
+import { useItemDatabase } from "./ItemBrowser";
 import { engine, useBuild } from "../store";
 import { useArt } from "./tree/PassiveTree";
 
@@ -25,10 +28,19 @@ function gemColor(g: { color?: number; str: number; dex: number; int: number }) 
   return m === g.str ? GEM_COLOR[1] : m === g.dex ? GEM_COLOR[2] : GEM_COLOR[3];
 }
 
-/** Gem art from the game, or a coloured gem shape for supports (the game data has no support icons). */
-function GemIcon({ art, icon, color, size, round }: { art: ArtSet | null | undefined; icon?: string; color: string; size: number; round?: boolean }) {
+/** Skill icon from the game; for supports (which have no skill icon) the gem's own item art. */
+function GemIcon({ art, icon, gemId, color, size, round }: { art: ArtSet | null | undefined; icon?: string; gemId?: string; color: string; size: number; round?: boolean }) {
+  const { db } = useItemDatabase();
   const style = art ? spriteStyle(art, icon, size) : null;
   if (style) return <span aria-hidden className={`block flex-none ${round ? "rounded-full" : "rounded-sm"}`} style={style} />;
+  const itemArt = gemId ? db?.gemArt?.[gemId] : undefined;
+  if (itemArt) {
+    return (
+      <span aria-hidden className="flex flex-none items-center justify-center" style={{ width: size, height: size }}>
+        <img src={iconUrl(itemArt)} alt="" className="max-h-full max-w-full object-contain" draggable={false} />
+      </span>
+    );
+  }
   return (
     <span aria-hidden className="flex flex-none items-center justify-center" style={{ width: size, height: size }}>
       <span
@@ -52,7 +64,12 @@ export function SkillsScreen() {
   const busy = useBuild((s) => s.busy);
   const gems = useGemList();
   const art = useArt("gems");
-  const [tab, setTab] = useState<"skills" | "supports">("skills");
+  type Tab = GemClass | "Supports" | "All";
+  const [tab, setTab] = useState<Tab>(() => {
+    const c = useBuild.getState().snapshot?.className;
+    return (GEM_CLASSES as readonly string[]).includes(c ?? "") ? (c as GemClass) : "All";
+  });
+  const treeArt = useArt("tree");
   const [query, setQuery] = useState("");
   const [colors, setColors] = useState<number[]>([]);
   const [level, setLevel] = useState(20);
@@ -68,7 +85,8 @@ export function SkillsScreen() {
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = gems.filter((g) => {
-      if ((tab === "supports") !== g.support) return false;
+      if ((tab === "Supports") !== g.support) return false;
+      if (tab !== "Supports" && tab !== "All" && gemClass(g) !== tab) return false;
       if (colors.length && !colors.includes(g.color ?? 0)) return false;
       if (q && !`${g.name} ${g.tags} ${g.type} ${g.weapons ?? ""}`.toLowerCase().includes(q)) return false;
       return true;
@@ -80,6 +98,19 @@ export function SkillsScreen() {
     }
     return [...tiers.entries()].sort((a, b) => a[0] - b[0]);
   }, [gems, tab, colors, query]);
+  const counts = useMemo(() => {
+    const c: Record<string, number> = { All: 0, Supports: 0 };
+    for (const g of gems) {
+      if (g.support) c.Supports++;
+      else (c.All++, (c[gemClass(g)] = (c[gemClass(g)] ?? 0) + 1));
+    }
+    return c;
+  }, [gems]);
+  const portrait = (name: string) => {
+    const f = treeArt?.backgrounds[`Classes${name}`];
+    return f ? `${treeArt!.base}${f}` : undefined;
+  };
+  const TABS: Tab[] = [...GEM_CLASSES, "General", "All", "Supports"];
 
   if (!snapshot) return null;
   const used = new Set(snapshot.skills.flatMap((g) => g.gems.map((x) => x.name)));
@@ -117,7 +148,7 @@ export function SkillsScreen() {
               >
                 <div className="flex items-center gap-2">
                   <div className="relative rounded border border-[#5a4b2c] bg-black p-0.5">
-                    <GemIcon art={art} icon={main?.icon} color={main ? gemColor(main) : "#888"} size={44} />
+                    <GemIcon art={art} icon={main?.icon} gemId={main?.gemId} color={main ? gemColor(main) : "#888"} size={44} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-display text-[15px] font-bold leading-tight text-[#e8d3a0]">{main?.name ?? g.label}</div>
@@ -143,7 +174,7 @@ export function SkillsScreen() {
                         onClick={(e) => (e.stopPropagation(), apply(() => engine.removeGem(g.index, gi)))}
                         className={`relative flex size-8 items-center justify-center rounded-full border bg-black ${sup.valid ? "border-[#4a4234]" : "border-danger"} ${sup.enabled ? "" : "opacity-40"}`}
                       >
-                        <GemIcon art={art} icon={sup.icon} color={gemColor(sup)} size={26} round />
+                        <GemIcon art={art} icon={sup.icon} gemId={sup.gemId} color={gemColor(sup)} size={26} round />
                       </button>
                     ) : (
                       <button
@@ -178,14 +209,11 @@ export function SkillsScreen() {
       {/* Gem overview, like the game's ---------------------------------------------------------- */}
       <section className="panel min-w-0 flex-1">
         <div className="panel-head">
-          {tab === "skills" ? "Skill gems overview" : "Support gems overview"}
+          {tab === "Supports" ? "Support gems overview" : tab === "All" ? "All skill gems" : `${tab} skills overview`}
           <span className="flex-1" />
           <span className="font-sans text-xs font-medium normal-case tracking-normal text-ink-400">{gems.length ? `${gems.length} gems from Path of Building` : ""}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 border-b border-ink-700 p-2">
-          <button className="chip" aria-pressed={tab === "skills"} onClick={() => setTab("skills")}>Skills</button>
-          <button className="chip" aria-pressed={tab === "supports"} onClick={() => setTab("supports")}>Supports</button>
-          <span className="mx-1 h-4 w-px bg-ink-600" />
           {[1, 2, 3].map((c) => (
             <button key={c} className="chip" aria-pressed={colors.includes(c)} onClick={() => setColors(colors.includes(c) ? colors.filter((x) => x !== c) : [...colors, c])}>
               <span className="size-2.5 rotate-45 rounded-[2px]" style={{ background: GEM_COLOR[c] }} />
@@ -200,6 +228,34 @@ export function SkillsScreen() {
             </select>
           </label>
         </div>
+        <div className="flex min-h-0 flex-1">
+        <nav aria-label="Gem categories" className="flex w-[124px] flex-none flex-col gap-1 overflow-y-auto border-r border-[#2e2a20] bg-[#0c0b09] p-1.5">
+          {TABS.map((t) => {
+            const on = tab === t;
+            const img = portrait(t);
+            return (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                aria-pressed={on}
+                className={`flex items-center gap-2 rounded border px-1.5 py-1 text-left ${
+                  on ? "border-gold-400 bg-[linear-gradient(90deg,#2a2416,#15120b)]" : "border-transparent hover:border-[#3a3326] hover:bg-[#16140f]"
+                }`}
+              >
+                <span
+                  className={`size-8 flex-none rounded-full border bg-cover bg-center ${on ? "border-gold-400" : "border-[#3a3326] grayscale-[.5]"} ${img ? "" : "flex items-center justify-center bg-[#1c1a14] text-xs text-[#8a7444]"}`}
+                  style={img ? { backgroundImage: `url(${img})` } : undefined}
+                >
+                  {!img && (t === "Supports" ? "◆" : t === "All" ? "✦" : "◇")}
+                </span>
+                <span className="min-w-0">
+                  <span className={`block truncate font-display text-[13px] font-bold leading-tight ${on ? "text-gold-300" : "text-[#d9cdb2]"}`}>{t}</span>
+                  <span className="text-[10px] text-ink-400">{counts[t] ?? 0} gems</span>
+                </span>
+              </button>
+            );
+          })}
+        </nav>
         <div className="min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0%,#191813,#0a0b0e_70%)] p-2">
           {rows.length === 0 && <p className="p-6 text-center text-ink-400">{gems.length ? "No gems match." : "Loading gems…"}</p>}
           {rows.map(([tier, list]) => (
@@ -221,7 +277,7 @@ export function SkillsScreen() {
                       title={g.name}
                     >
                       <span className={`rounded-sm border p-px ${on ? "border-gold-300" : "border-[#3a3326]"}`}>
-                        <GemIcon art={art} icon={g.icon} color={gemColor(g)} size={48} />
+                        <GemIcon art={art} icon={g.icon} gemId={g.id} color={gemColor(g)} size={48} />
                       </span>
                       <span className="line-clamp-2 font-display text-[12.5px] font-bold uppercase leading-[1.1] tracking-[.03em] text-[#d9cdb2]">{g.name}</span>
                       <span className="text-[10px] text-ink-400">Level {Math.min(level, g.maxLevel)}</span>
@@ -232,6 +288,7 @@ export function SkillsScreen() {
               </div>
             </div>
           ))}
+        </div>
         </div>
       </section>
 
@@ -290,7 +347,7 @@ function GemDetail({
         <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(8,8,8,.92)_25%,rgba(8,8,8,.2))]" />
         <div className="relative flex items-center gap-3 p-3">
           <span className="rounded border border-[#5a4b2c] bg-black p-0.5">
-            <GemIcon art={art} icon={gem.icon} color={gemColor(gem)} size={52} />
+            <GemIcon art={art} icon={gem.icon} gemId={gem.id} color={gemColor(gem)} size={52} />
           </span>
           <div>
             <div className="font-display text-xl font-bold leading-tight text-[#74cabf]">{gem.name}</div>
