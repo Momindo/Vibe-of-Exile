@@ -39,8 +39,9 @@ export default function App() {
       )}
       {hasBuild ? (
         <main className="flex min-h-0 flex-1 gap-2 p-2">
-          <Screen />
+          {/* like the game: character on the left, the open window (inventory, skills, tree) on the right */}
           <CharacterPanel />
+          <Screen />
         </main>
       ) : (
         <Welcome />

@@ -165,4 +165,47 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
     expect(snap.damage?.full.FullDPS).toBeCloseTo(sum, 0);
     expect(snap.skills.filter((g) => g.includeInFullDPS)).toHaveLength(2);
   });
+
+  it("keeps skill gems at or above their tier and warns about the level they need", () => {
+    engine.newBuild();
+    const comet = engine.listGems().find((g) => g.name === "Comet")!;
+    expect(comet.minLevel).toBe(comet.tier);
+    let snap = engine.addSkill([{ name: "Comet", level: 1 }], true);
+    const gem = snap.skills.at(-1)!.gems[0];
+    expect(gem.level).toBe(comet.tier);
+    snap = engine.setGemLevel(snap.skills.at(-1)!.index, 1, 1);
+    expect(snap.skills.at(-1)!.gems[0].level).toBe(comet.tier);
+    expect(snap.warnings.some((w) => w.kind === "level" && /Comet/.test(w.source ?? ""))).toBe(true);
+  });
+
+  it("crafts a rare with affixes, typed stats and runes, then equips it", () => {
+    engine.newBuild();
+    const ed = engine.itemEditor("Rarity: NORMAL\nPathfinder Coat");
+    expect(ed.canCraft).toBe(true);
+    expect(ed.socketLimit).toBeGreaterThan(0);
+    const life = ed.pools.prefix.find((p) => p.label === "+# to maximum Life") ?? ed.pools.prefix[0];
+    const rune = ed.runeOptions.find((r) => r.type === "Rune")!;
+    const item = engine.craftItem({
+      base: ed.base, rarity: "RARE", name: "Doom Shell", implicits: ed.implicits,
+      prefixes: [{ modId: life.tiers[0].id, range: 1 }], custom: ["+50 to maximum Life"],
+      sockets: 2, runes: [rune.name, rune.name],
+    });
+    expect(item.name).toBe("Doom Shell");
+    expect(item.explicits).toContain("+50 to maximum Life");
+    expect(item.runes).toEqual([rune.name, rune.name]);
+    expect(item.runeLines!.length).toBeGreaterThan(0);
+    const back = engine.itemEditor(item.raw);
+    expect(back.prefixes[0]).toMatchObject({ modId: life.tiers[0].id });
+    expect(back.custom).toEqual(["+50 to maximum Life"]);
+    const snap = engine.equipItem(item.raw, "Body Armour");
+    expect(snap.items.find((i) => i.slot === "Body Armour")?.name).toBe("Doom Shell");
+  });
+
+  it("reads item text pasted from the game into editable lines", () => {
+    engine.newBuild();
+    const ed = engine.itemEditor(["Item Class: Belts", "Rarity: Rare", "Golem Cord", "Heavy Belt", "--------", "Item Level: 68", "--------",
+      "+120 to Stun Threshold (implicit)", "--------", "+73 to maximum Life", "+31% to Fire Resistance"].join("\n"));
+    expect(ed.name).toBe("Golem Cord");
+    expect(ed.custom).toEqual(["+73 to maximum Life", "+31% to Fire Resistance"]);
+  });
 });

@@ -23,8 +23,72 @@ export interface ItemInfo {
   variants?: string[];
   variant?: number;
   sockets?: number;
+  /** how many rune sockets this base can have */
+  socketLimit?: number;
+  /** rune / soul core / idol name in each socket ("None" when empty) */
+  runes?: string[];
+  /** what the socketed runes add */
+  runeLines?: string[];
+  quality?: number;
   /** RePoE art path, e.g. Art/2DItems/.../Foo.webp (item database only) */
   icon?: string;
+}
+
+/** One affix slot in the editor: a PoB mod id and its roll (0 = worst, 1 = best). */
+export interface AffixChoice {
+  modId: string;
+  range: number;
+}
+
+/** A stat that can roll on a base, with its tiers best first. */
+export interface AffixSeries {
+  type: "Prefix" | "Suffix";
+  group?: string;
+  /** e.g. "+# to maximum Life" */
+  label: string;
+  tiers: { id: string; tier: number; level: number; affix: string; text: string }[];
+}
+
+/** A rune, soul core, idol or other augment and what it adds to this kind of item. */
+export interface RuneOption {
+  name: string;
+  type: "Rune" | "SoulCore" | "Idol" | "AbyssalEye" | string;
+  lines: string[];
+  level: number;
+}
+
+export interface ItemEditorState {
+  item: DatabaseItem;
+  base: string;
+  rarity: string;
+  name?: string;
+  quality: number;
+  crafted: boolean;
+  /** false for uniques and items with no affix pool */
+  canCraft: boolean;
+  prefixes: (AffixChoice | false)[];
+  suffixes: (AffixChoice | false)[];
+  implicits: string[];
+  /** free-text mod lines (pasted mods, or stats typed in) */
+  custom: string[];
+  sockets: number;
+  socketLimit: number;
+  runes: string[];
+  pools: { prefix: AffixSeries[]; suffix: AffixSeries[] };
+  runeOptions: RuneOption[];
+}
+
+export interface CraftSpec {
+  base: string;
+  rarity: string;
+  name?: string;
+  quality?: number;
+  prefixes?: (AffixChoice | false)[];
+  suffixes?: (AffixChoice | false)[];
+  implicits?: string[];
+  custom?: string[];
+  sockets?: number;
+  runes?: string[];
 }
 
 export interface DatabaseItem extends ItemInfo {
@@ -42,12 +106,16 @@ export interface ItemDatabase {
   sources?: Record<string, string>;
   /** gem id -> art path of the gem's item picture (supports have no skill icon) */
   gemArt?: Record<string, string>;
+  /** rune / soul core / idol name -> art path */
+  runeArt?: Record<string, string>;
 }
 
 export interface EquippedItem extends ItemInfo {
   slot: string;
   id: number;
   fullName: string;
+  /** PoB item text, for the item editor */
+  raw: string;
 }
 
 /** @deprecated use EquippedItem */
@@ -87,6 +155,11 @@ export interface GemSummary {
   dex: number;
   int: number;
   level: number;
+  /** lowest gem level allowed (the skill's tier) */
+  minLevel: number;
+  tier: number;
+  /** character level this gem level needs */
+  levelReq: number;
   quality: number;
   enabled: boolean;
   /** false when PoB doesn't recognise the gem name */
@@ -142,6 +215,10 @@ export interface GemInfo {
   dex: number;
   int: number;
   maxLevel: number;
+  /** lowest gem level: a skill's tier (tier V gems start at level 5) */
+  minLevel: number;
+  /** character level needed for each gem level, index 0 = gem level 1 */
+  levelReqs: number[];
   lineage?: boolean;
   spirit?: number;
   /** sprite key in the gem art sheet */

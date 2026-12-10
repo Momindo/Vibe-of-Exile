@@ -1,6 +1,6 @@
 // Vibe of Exile engine: Path of Building PoE2 running on Lua 5.2 in WebAssembly.
 // Works in browsers, web workers and Node. One Engine = one PoB instance = one build.
-import type { ClassInfo, ConfigSection, GemInfo, GemInput, GemTooltip, ItemDatabase, SkillDps, SkillOptionKey, Snapshot, TreeLayout } from "./types";
+import type { ClassInfo, ConfigSection, CraftSpec, DatabaseItem, GemInfo, GemInput, GemTooltip, ItemDatabase, ItemEditorState, SkillDps, SkillOptionKey, Snapshot, TreeLayout } from "./types";
 export type * from "./types";
 
 type EmscriptenModule = {
@@ -98,6 +98,10 @@ export class Engine {
   setGemLevel = (group: number, gemIndex: number, level: number) => this.call<Snapshot>("setGemLevel", group, gemIndex, level);
   toggleGem = (group: number, gemIndex: number) => this.call<Snapshot>("toggleGem", group, gemIndex);
   removeSkillGroup = (group: number) => this.call<Snapshot>("removeSkillGroup", group);
+  /** Read item text (database raw, PoB or game Ctrl+C) into the item editor's fields. */
+  itemEditor = (raw: string) => this.call<ItemEditorState>("itemEditor", raw);
+  /** Build an item from the editor's fields; the result's raw can be equipped. */
+  craftItem = (spec: CraftSpec) => this.call<DatabaseItem>("craftItem", spec);
   addItem = (text: string) => this.call<Snapshot>("addItem", text);
   addSkillGroup = (text: string, makeMain = false) => this.call<Snapshot>("addSkillGroup", text, makeMain);
   addSkill = (gems: GemInput[], makeMain = true) => this.call<Snapshot>("addSkill", gems, makeMain);

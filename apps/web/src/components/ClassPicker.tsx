@@ -13,12 +13,6 @@ export function useClasses() {
   return classes;
 }
 
-const ATTR_STYLE = [
-  ["str", "STR", "var(--color-str)"],
-  ["dex", "DEX", "var(--color-dex)"],
-  ["int", "INT", "var(--color-int)"],
-] as const;
-
 /** Step 1: pick a class. The class decides where you start on the tree and your base attributes. */
 export function ClassPicker() {
   const snapshot = useBuild((s) => s.snapshot);
@@ -26,7 +20,6 @@ export function ClassPicker() {
   const busy = useBuild((s) => s.busy);
   const setStep = useBuild((s) => s.setStep);
   const classes = useClasses().filter((c) => c.name);
-  const max = Math.max(1, ...classes.flatMap((c) => [c.str, c.dex, c.int]));
   const art = useArt("tree");
   const portrait = (key: string) => (art?.backgrounds[key] ? `${art.base}${art.backgrounds[key]}` : undefined);
 
@@ -44,7 +37,7 @@ export function ClassPicker() {
           You pick an ascendancy later, after the passive tree.
         </span>
       </div>
-      <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3 overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0%,#191813,#0a0b0e_70%)] p-3">
+      <div className="flex min-h-0 flex-1 flex-wrap content-center items-start justify-center gap-x-10 gap-y-8 overflow-y-auto bg-[radial-gradient(ellipse_at_50%_30%,#1c1912,#0a0b0e_70%)] p-6">
         {classes.length === 0 && <p className="text-ink-400">Loading classes…</p>}
         {classes.map((c) => {
           const on = c.id === snapshot?.classId;
@@ -55,49 +48,40 @@ export function ClassPicker() {
               disabled={busy}
               onClick={() => pick(c)}
               aria-pressed={on}
-              className={`group flex flex-col overflow-hidden rounded-md border text-left transition ${
-                on ? "border-gold-400 shadow-[0_0_24px_rgba(214,168,74,.25)]" : "border-[#3a3326] hover:border-gold-400"
-              } bg-[#0c0b09]`}
+              className="group flex w-[190px] flex-col items-center gap-2.5 text-center"
             >
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#15130e]">
+              <span
+                className={`relative block size-[164px] overflow-hidden rounded-full border-[3px] transition ${
+                  on
+                    ? "border-gold-300 shadow-[0_0_0_2px_#3a2c10,0_0_32px_rgba(240,203,122,.45)]"
+                    : "border-[#6b5628] shadow-[0_0_0_2px_#1a150b,0_8px_24px_rgba(0,0,0,.6)] group-hover:border-gold-400 group-hover:shadow-[0_0_0_2px_#2a2110,0_0_24px_rgba(214,168,74,.3)]"
+                } bg-[#15130e]`}
+              >
                 {img && (
                   <img
                     src={img}
                     alt=""
-                    className={`absolute inset-0 size-full scale-[1.35] object-cover object-[50%_40%] transition duration-300 ${on ? "" : "brightness-[.8] saturate-[.85] group-hover:brightness-100 group-hover:saturate-100"}`}
+                    className={`absolute inset-0 size-full scale-[1.5] object-cover object-[50%_38%] transition duration-300 ${on ? "" : "brightness-[.75] saturate-[.8] group-hover:brightness-100 group-hover:saturate-100"}`}
                     draggable={false}
                   />
                 )}
-                <div className="absolute inset-0 bg-[linear-gradient(180deg,transparent_45%,rgba(8,7,5,.95))]" />
-                <div className="absolute inset-x-0 bottom-0 flex items-end justify-between px-3 pb-2">
-                  <span className={`font-display text-2xl font-bold tracking-[.06em] drop-shadow ${on ? "text-gold-300" : "text-[#eadfc4]"}`}>{c.name}</span>
-                  {on && <span className="mb-1 text-xs font-semibold text-gold-400">Selected</span>}
-                </div>
-              </div>
-              <div className="flex flex-col gap-2.5 p-3">
-                <div className="flex flex-col gap-1.5">
-                  {ATTR_STYLE.map(([k, label, color]) => (
-                    <div key={k} className="flex items-center gap-2">
-                      <span className="w-8 font-display text-xs font-bold tracking-[.08em]" style={{ color }}>{label}</span>
-                      <div className="h-[5px] flex-1 rounded-full bg-[#232833]">
-                        <div className="h-[5px] rounded-full" style={{ width: `${(c[k] / max) * 100}%`, background: color }} />
-                      </div>
-                      <span className="w-6 text-right text-xs tabular-nums text-ink-300">{c[k]}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="flex flex-wrap gap-x-3 gap-y-1.5">
-                  {c.ascendancies.map((a) => {
-                    const ai = portrait(`Classes${a.name}`);
-                    return (
-                      <span key={a.id} className="flex items-center gap-1.5 text-xs text-ink-300">
-                        <span className="size-6 flex-none rounded-full border border-[#3a3326] bg-[#1c1a14] bg-cover bg-center" style={ai ? { backgroundImage: `url(${ai})` } : undefined} />
-                        {a.name}
-                      </span>
-                    );
-                  })}
-                </div>
-              </div>
+                <span className="absolute inset-0 rounded-full shadow-[inset_0_0_24px_rgba(0,0,0,.85)]" />
+              </span>
+              <span className={`font-display text-2xl font-bold uppercase tracking-[.08em] ${on ? "text-gold-300" : "text-[#eadfc4] group-hover:text-gold-300"}`}>{c.name}</span>
+              <span className="flex justify-center gap-2">
+                {c.ascendancies.map((a) => {
+                  const ai = portrait(`Classes${a.name}`);
+                  return (
+                    <span
+                      key={a.id}
+                      title={a.name}
+                      aria-label={a.name}
+                      className="size-10 flex-none rounded-full border-2 border-[#4a3d22] bg-[#1c1a14] bg-cover bg-[50%_35%] shadow-[inset_0_0_8px_rgba(0,0,0,.8)]"
+                      style={ai ? { backgroundImage: `url(${ai})` } : undefined}
+                    />
+                  );
+                })}
+              </span>
             </button>
           );
         })}
