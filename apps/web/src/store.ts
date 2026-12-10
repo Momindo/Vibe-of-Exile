@@ -12,6 +12,7 @@ export const STEPS = [
   { id: "skills", label: "Skills" },
   { id: "tree", label: "Passive tree" },
   { id: "ascendancy", label: "Ascendancy" },
+  { id: "damage", label: "Damage" },
   { id: "summary", label: "Summary" },
 ] as const;
 export type StepId = (typeof STEPS)[number]["id"];

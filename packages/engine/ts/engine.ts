@@ -1,6 +1,6 @@
 // Vibe of Exile engine: Path of Building PoE2 running on Lua 5.2 in WebAssembly.
 // Works in browsers, web workers and Node. One Engine = one PoB instance = one build.
-import type { ClassInfo, GemInfo, GemInput, GemTooltip, ItemDatabase, Snapshot, TreeLayout } from "./types";
+import type { ClassInfo, ConfigSection, GemInfo, GemInput, GemTooltip, ItemDatabase, SkillDps, SkillOptionKey, Snapshot, TreeLayout } from "./types";
 export type * from "./types";
 
 type EmscriptenModule = {
@@ -110,4 +110,13 @@ export class Engine {
   unequip = (slot: string) => this.call<Snapshot>("unequip", slot);
   itemDatabase = () => this.call<ItemDatabase>("itemDatabase");
   setMainSocketGroup = (index: number) => this.call<Snapshot>("setMainSocketGroup", index);
+  /** PoB's main-skill pickers: skill in group, part, stat set, stages, mines, minion */
+  setMainSkillOption = (key: SkillOptionKey, value: number | string) => this.call<Snapshot>("setMainSkillOption", key, value);
+  setIncludeInFullDPS = (group: number, include: boolean) => this.call<Snapshot>("setIncludeInFullDPS", group, include);
+  /** every skill group's DPS on its own (one PoB pass per group) */
+  skillDps = () => this.call<SkillDps[]>("skillDps");
+  /** PoB's configuration options that matter for this build */
+  configOptions = () => this.call<ConfigSection[]>("configOptions");
+  /** null resets to PoB's default */
+  setConfig = (key: string, value: boolean | number | string | null) => this.call<Snapshot>("setConfig", key, value);
 }

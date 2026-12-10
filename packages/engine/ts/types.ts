@@ -99,6 +99,8 @@ export interface SkillGroupSummary {
   label: string;
   enabled: boolean;
   main: boolean;
+  /** counted in PoB's Full DPS */
+  includeInFullDPS: boolean;
   gems: GemSummary[];
 }
 
@@ -119,6 +121,8 @@ export interface Snapshot {
   items: EquippedItem[];
   skills: SkillGroupSummary[];
   stats: Stats;
+  /** the main skill's damage as PoB calculates it; null without an active skill */
+  damage: DamageDetail | null;
   /** unmet requirements; show these prominently */
   warnings: BuildWarning[];
 }
@@ -207,4 +211,88 @@ export interface GemInput {
   name: string;
   level?: number;
   quality?: number;
+}
+
+export type DamageType = "Physical" | "Fire" | "Cold" | "Lightning" | "Chaos";
+
+/** One damage type of a hit, after enemy mitigation (PoB's "effective" numbers). */
+export interface DamageTypePart {
+  type: DamageType;
+  min: number;
+  max: number;
+  /** average non-crit hit of this type */
+  average: number;
+  /** average crit of this type */
+  crit?: number;
+  /** share of the average hit, 0..1 */
+  share: number;
+  /** what the enemy lets through (resistance, armour, taken modifiers), 1 = all */
+  effMult?: number;
+}
+
+/** PoB's sidebar pickers for the main skill. */
+export interface MainSkillChoices {
+  group: number;
+  groupLabel: string;
+  skills: string[];
+  skill: number;
+  icon?: string;
+  gemId?: string;
+  parts?: string[];
+  part?: number;
+  statSets?: string[];
+  statSet?: number;
+  stages?: number;
+  stagesMax?: number;
+  mines?: number;
+  minions?: { id: string; name: string }[];
+  minion?: string;
+}
+
+export type SkillOptionKey = "skill" | "part" | "statSet" | "stages" | "mines" | "minion";
+
+export interface DamageDetail {
+  name: string;
+  /** minion name when the damage is a minion's */
+  minion?: string;
+  partName?: string;
+  flags: Partial<Record<string, boolean>>;
+  choices: MainSkillChoices | null;
+  /** PoB output numbers for the main skill (TotalDPS, CombinedDPS, AverageHit, CritChance, IgniteDPS, ...) */
+  stats: Stats;
+  full: { FullDPS?: number; FullDotDPS?: number };
+  types: DamageTypePart[];
+  /** attacks: per-weapon numbers */
+  hands: { key: string; label: string; stats: Stats; types: DamageTypePart[]; breakdowns: Record<string, string[]> }[];
+  /** PoB's own calculation steps (lines with PoB colour codes), by output name or damage type */
+  breakdowns: Record<string, string[]>;
+  enemy: { level?: number; boss: string; resist: Partial<Record<DamageType, number>> };
+}
+
+export interface SkillDps {
+  index: number;
+  label: string;
+  icon?: string;
+  /** everything PoB's Full DPS would count for this group (hits, DoT, ailments) */
+  total: number;
+  dot: number;
+  parts: { name: string; dps: number; count: number; part?: string }[];
+}
+
+export interface ConfigOption {
+  var: string;
+  type: "check" | "count" | "integer" | "countAllowZero" | "float" | "list" | string;
+  /** may contain PoB colour codes */
+  label: string;
+  tooltip?: string;
+  value?: boolean | number | string;
+  default?: boolean | number | string;
+  placeholder?: number | string;
+  list?: { value: number | string; label: string }[];
+  changed: boolean;
+}
+
+export interface ConfigSection {
+  title: string;
+  options: ConfigOption[];
 }

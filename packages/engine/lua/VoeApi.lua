@@ -9,6 +9,9 @@ local function build() return main.modes["BUILD"] end
 
 local function recalc()
 	local b = build()
+	-- PoB's detailed (CALCS) pass follows the Calcs tab's own skill picker; keep it on the main skill
+	-- so breakdowns describe the skill the user picked.
+	if b.calcsTab then b.calcsTab.input.skill_number = b.mainSocketGroup end
 	b.buildFlag = true
 	runCallback("OnFrame")
 	return b
@@ -202,7 +205,9 @@ function api.gemTooltip(nameOrId, level)
 end
 
 function api.setMainSocketGroup(index)
-	build().mainSocketGroup = index
+	local b = build()
+	if not b.skillsTab.socketGroupList[index] then error("No skill group " .. tostring(index)) end
+	b.mainSocketGroup = index
 	recalc()
 	return api.snapshot()
 end
@@ -256,13 +261,14 @@ local function skillsSnapshot(b)
 				int = gem.gemData and gem.gemData.reqInt or 0 }
 		end
 		out[#out + 1] = { index = i, label = group.displayLabel or group.label, enabled = group.enabled ~= false,
-			main = (b.mainSocketGroup == i), gems = gems }
+			main = (b.mainSocketGroup == i), gems = gems, includeInFullDPS = group.includeInFullDPS or false }
 	end
 	return out
 end
 
 function api.snapshot()
 	local b = build()
+	if b.calcsTab and b.calcsTab.input.skill_number ~= b.mainSocketGroup then recalc() end
 	local output = b.calcsTab and b.calcsTab.mainOutput or {}
 	local stats = {}
 	for _, key in ipairs(STAT_KEYS) do
@@ -296,6 +302,7 @@ function api.snapshot()
 		items = items,
 		skills = skillsSnapshot(b),
 		stats = stats,
+		damage = api.damageDetail(),
 		warnings = (function()
 			local w = requirementWarnings(output)
 			for _, it in ipairs(items) do
@@ -562,6 +569,371 @@ function api.itemDatabase()
 	end
 	table.sort(bases, function(a, b) return a.name < b.name end)
 	return { pobVersion = launch.versionNumber, uniques = uniques, bases = bases }
+end
+
+-- Damage --------------------------------------------------------------------------
+-- Everything here is read from PoB's own calculation (mainEnv for the numbers PoB's sidebar shows,
+-- calcsEnv for the Calcs tab's detail and breakdowns). We only pick and reshape.
+local DAMAGE_TYPES = { "Physical", "Fire", "Cold", "Lightning", "Chaos" }
+
+local DAMAGE_KEYS = {
+	"TotalDPS", "CombinedDPS", "FullDPS", "FullDotDPS", "WithDotDPS", "AverageHit", "AverageDamage", "AverageBurstDamage",
+	"TotalMin", "TotalMax", "Speed", "Time", "HitChance", "AccuracyHitChance", "Accuracy",
+	"CritChance", "PreEffectiveCritChance", "CritMultiplier", "CritEffect", "DoubleDamageChance", "ScaledDamageEffect",
+	"TotalDot", "TotalDotDPS", "IgniteDPS", "IgniteChance", "IgniteDuration", "IgniteDamage", "TotalIgniteDPS",
+	"BleedDPS", "BleedChance", "BleedDuration", "TotalBleedDPS", "PoisonDPS", "PoisonChance", "PoisonDuration", "TotalPoisonDPS",
+	"ImpaleDPS", "ImpaleChance", "CullingDPS", "CullMultiplier", "DecayDPS", "BurningGroundDPS", "CausticGroundDPS", "MirageDPS",
+	"ShockChanceOnHit", "ShockChanceOnCrit", "ChillChanceOnHit", "FreezeBuildupAvg", "ElectrocuteBuildupAvg",
+	"HeavyStunBuildupAvg", "PinBuildupAvg", "EnemyStunDuration",
+	"ManaCost", "ManaPerSecondCost", "LifeCost", "LifePerSecondCost", "ESCost", "RageCost", "SpiritCost",
+	"ProjectileCount", "ChainMax", "PierceCount", "ForkCount", "SplitCount", "AreaOfEffectRadiusMetres", "AreaOfEffectRadiusSecondaryMetres",
+	"Duration", "DurationSecondary", "Cooldown", "EffectiveCooldown", "Repeats", "DpsMultiplier", "SkillDPSMultiplier",
+	"LifeLeechRate", "ManaLeechRate", "LifeLeechPerHit", "ManaLeechPerHit",
+}
+-- Per hand (attacks) or per skill (spells): the numbers PoB keeps per weapon.
+local HAND_KEYS = { "TotalMin", "TotalMax", "AverageHit", "AverageDamage", "Speed", "HitChance", "CritChance", "CritMultiplier", "TotalDPS" }
+
+local function pickNumbers(src, keys)
+	local out = {}
+	if not src then return out end
+	for _, k in ipairs(keys) do
+		local v = src[k]
+		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then out[k] = v end
+	end
+	return out
+end
+
+-- PoB breakdowns are either lists of text lines or tables PoB draws itself; we send the line lists.
+local function breakdownLines(bd)
+	if type(bd) ~= "table" or #bd == 0 then return nil end
+	local lines = {}
+	for _, l in ipairs(bd) do
+		if type(l) ~= "string" then return nil end
+		lines[#lines + 1] = l
+	end
+	return lines
+end
+
+local function collectBreakdowns(bd, keys)
+	local out = {}
+	if not bd then return out end
+	for _, k in ipairs(keys) do
+		local lines = breakdownLines(bd[k])
+		if lines then out[k] = lines end
+	end
+	return out
+end
+
+local BREAKDOWN_KEYS = {}
+for _, k in ipairs(DAMAGE_KEYS) do BREAKDOWN_KEYS[#BREAKDOWN_KEYS + 1] = k end
+for _, t in ipairs(DAMAGE_TYPES) do BREAKDOWN_KEYS[#BREAKDOWN_KEYS + 1] = t end
+
+local function damageTypes(output)
+	local out, total = {}, 0
+	for _, t in ipairs(DAMAGE_TYPES) do total = total + (output[t .. "HitAverage"] or 0) end
+	for _, t in ipairs(DAMAGE_TYPES) do
+		local avg = output[t .. "HitAverage"] or 0
+		local min, max = output[t .. "Min"], output[t .. "Max"]
+		if avg > 0 or (max or 0) > 0 then
+			out[#out + 1] = { type = t, min = min or 0, max = max or 0, average = avg,
+				crit = output[t .. "CritAverage"], share = total > 0 and avg / total or 0,
+				effMult = output[t .. "EffMult"] }
+		end
+	end
+	return out
+end
+
+local function flagsOf(skill)
+	local f = skill and (skill.skillFlags or (skill.activeEffect and skill.activeEffect.statSet and skill.activeEffect.statSet.skillFlags)) or {}
+	local out = {}
+	for _, k in ipairs({ "attack", "spell", "hit", "dot", "melee", "projectile", "area", "minion", "totem", "trap", "mine",
+		"channelling", "duration", "warcry", "buff", "brand", "triggered", "chaining", "forking", "piercing", "multiStage" }) do
+		if f[k] then out[k] = true end
+	end
+	return out
+end
+
+-- The main skill's pickers, mirroring PoB's sidebar (skill in group, part, stat set, stages, minion).
+local function mainSkillChoices(b, calcs)
+	local group = b.skillsTab.socketGroupList[b.mainSocketGroup]
+	if not group or not group.displaySkillList or #group.displaySkillList == 0 then return nil end
+	local idx = group.mainActiveSkill or 1
+	local skills = {}
+	for i, s in ipairs(group.displaySkillList) do
+		skills[i] = calcs.getActiveSkillDisplayName(s)
+	end
+	local active = group.displaySkillList[idx] or group.displaySkillList[1]
+	local ae = active.activeEffect
+	local ge = ae.grantedEffect
+	local src = ae.srcInstance or {}
+	local out = { group = b.mainSocketGroup, groupLabel = group.displayLabel, skills = skills, skill = idx,
+		icon = ge.icon, gemId = src.gemId }
+	if ge.parts and #ge.parts > 1 then
+		out.parts = {}
+		for i, p in ipairs(ge.parts) do out.parts[i] = p.name end
+		out.part = src.skillPart or 1
+		local part = ge.parts[out.part]
+		if part and part.stages then
+			out.stages = src.skillStageCount or part.stagesMin or 1
+			out.stagesMax = part.stagesMax
+		end
+	end
+	if ge.statSets and #ge.statSets > 1 then
+		out.statSets = {}
+		for i, ss in ipairs(ge.statSets) do out.statSets[i] = ss.label or ("Set " .. i) end
+		out.statSet = src.statSet and src.statSet[ge.id] or 1
+	end
+	local flags = ae.statSet and ae.statSet.skillFlags or {}
+	if flags.multiStage and not out.stages then
+		out.stages = src.skillStageCount or (active.skillData and active.skillData.stagesMin) or 1
+		out.stagesMax = active.skillData and active.skillData.stagesMax
+	end
+	if flags.mine then out.mines = src.skillMineCount end
+	local minionList = active.minionList or ge.minionList
+	if minionList and minionList[1] and not ge.minionHasItemSet then
+		out.minions = {}
+		for _, id in ipairs(minionList) do
+			local m = data.minions[id]
+			if m then out.minions[#out.minions + 1] = { id = id, name = m.name } end
+		end
+		out.minion = src.skillMinion or (out.minions[1] and out.minions[1].id)
+	end
+	return out
+end
+
+local function enemyInfo(b, env)
+	local input = b.configTab.input or {}
+	local res = {}
+	if env and env.enemyDB then
+		for _, t in ipairs(DAMAGE_TYPES) do
+			res[t] = env.enemyDB:Sum("BASE", nil, t == "Physical" and "PhysicalDamageReduction" or (t .. "Resist"))
+		end
+	end
+	return { level = env and env.enemyLevel, boss = input.enemyIsBoss or "None", resist = res }
+end
+
+-- Detail for the main skill. Uses PoB's CALCS pass for per-type ranges and breakdowns.
+function api.damageDetail()
+	local b = build()
+	local tab = b.calcsTab
+	if not tab or not tab.mainEnv then return nil end
+	local calcs = tab.calcs
+	local mainEnv, calcsEnv = tab.mainEnv, tab.calcsEnv or tab.mainEnv
+	local skill = mainEnv.player.mainSkill
+	if not skill then return nil end
+	local flags = flagsOf(skill)
+	-- Minion skills: the damage is the minion's.
+	local actor, detailActor = mainEnv.player, calcsEnv.player
+	if mainEnv.minion and (skill.minion or flags.minion) then
+		actor, detailActor = mainEnv.minion, calcsEnv.minion or mainEnv.minion
+		flags.minionDamage = true
+	end
+	local output, detail = actor.output or {}, detailActor.output or {}
+	local hands = {}
+	for _, h in ipairs({ { "MainHand", "Main hand" }, { "OffHand", "Off hand" } }) do
+		local ho = detail[h[1]]
+		if type(ho) == "table" and (ho.TotalDPS or 0) > 0 then
+			local bd = detailActor.breakdown and detailActor.breakdown[h[1]]
+			hands[#hands + 1] = { key = h[1], label = h[2], stats = pickNumbers(ho, HAND_KEYS), types = damageTypes(ho),
+				breakdowns = collectBreakdowns(bd, BREAKDOWN_KEYS) }
+		end
+	end
+	local name = calcs.getActiveSkillDisplayName(skill)
+	if flags.minionDamage and mainEnv.minion.mainSkill then
+		name = name .. ": " .. calcs.getActiveSkillDisplayName(mainEnv.minion.mainSkill)
+	end
+	return {
+		name = name,
+		minion = flags.minionDamage and mainEnv.minion.minionData and mainEnv.minion.minionData.name or nil,
+		partName = skill.skillPartName,
+		flags = flags,
+		choices = mainSkillChoices(b, calcs),
+		stats = pickNumbers(output, DAMAGE_KEYS),
+		-- player-level totals even for minion skills (Full DPS lives on the player)
+		full = pickNumbers(mainEnv.player.output, { "FullDPS", "FullDotDPS" }),
+		types = damageTypes(detail),
+		hands = hands,
+		breakdowns = collectBreakdowns(detailActor.breakdown, BREAKDOWN_KEYS),
+		enemy = enemyInfo(b, mainEnv),
+	}
+end
+
+local function mainGroupSource(b)
+	local group = b.skillsTab.socketGroupList[b.mainSocketGroup]
+	if not group then error("Add a skill first") end
+	return group
+end
+
+-- Mirrors PoB's sidebar pickers. key: skill | part | statSet | stages | mines | minion
+function api.setMainSkillOption(key, value)
+	local b = build()
+	local group = mainGroupSource(b)
+	local function inRange(n, list)
+		n = tonumber(n)
+		if not n or n < 1 or n > #(list or {}) or n % 1 ~= 0 then error("No option " .. tostring(value) .. " for " .. key) end
+		return n
+	end
+	if key == "skill" then
+		value = inRange(value, group.displaySkillList)
+		group.mainActiveSkill = tonumber(value)
+		group.mainActiveSkillCalcs = tonumber(value)
+	else
+		local active = group.displaySkillList and group.displaySkillList[group.mainActiveSkill or 1]
+		if not active then error("That group has no active skill") end
+		local ae = active.activeEffect
+		local src = ae.srcInstance
+		if key == "part" then
+			value = inRange(value, ae.grantedEffect.parts)
+			src.skillPart = tonumber(value); src.skillPartCalcs = tonumber(value)
+		elseif key == "statSet" then
+			value = inRange(value, ae.grantedEffect.statSets)
+			local id = ae.grantedEffect.id
+			src.statSet = src.statSet or {}; src.statSet[id] = tonumber(value)
+			src.statSetCalcs = src.statSetCalcs or {}; src.statSetCalcs[id] = tonumber(value)
+		elseif key == "stages" then
+			value = math.max(1, math.floor(tonumber(value) or 1))
+			src.skillStageCount = tonumber(value); src.skillStageCountCalcs = tonumber(value)
+		elseif key == "mines" then
+			src.skillMineCount = tonumber(value); src.skillMineCountCalcs = tonumber(value)
+		elseif key == "minion" then
+			src.skillMinion = value; src.skillMinionCalcs = value
+		else
+			error("Unknown skill option " .. tostring(key))
+		end
+	end
+	b.modFlag = true
+	recalc()
+	return api.snapshot()
+end
+
+function api.setIncludeInFullDPS(index, include)
+	local b = build()
+	local group = b.skillsTab.socketGroupList[index]
+	if not group then error("No skill group " .. tostring(index)) end
+	group.includeInFullDPS = include and true or false
+	b.modFlag = true
+	recalc()
+	return api.snapshot()
+end
+
+-- DPS of every skill group on its own, as PoB's Full DPS would count it. Slower than a snapshot
+-- (one PoB pass per group), so the UI asks for it only on the damage screen.
+function api.skillDps()
+	local b = build()
+	local calcs = b.calcsTab.calcs
+	local groups = b.skillsTab.socketGroupList
+	local saved = {}
+	for i, g in ipairs(groups) do saved[i] = g.includeInFullDPS; g.includeInFullDPS = false end
+	local out = {}
+	local ok, err = pcall(function()
+		for i, g in ipairs(groups) do
+			if g.enabled ~= false and g.displaySkillList and #g.displaySkillList > 0 then
+				g.includeInFullDPS = true
+				local r = calcs.calcFullDPS(b, "CALCULATOR", {}, {})
+				g.includeInFullDPS = false
+				local parts = {}
+				for _, s in ipairs(r.skills) do
+					parts[#parts + 1] = { name = s.name, dps = s.dps, count = s.count, part = s.skillPart }
+				end
+				local first = g.displaySkillList[g.mainActiveSkill or 1] or g.displaySkillList[1]
+				out[#out + 1] = { index = i, label = g.displayLabel, icon = first.activeEffect.grantedEffect.icon,
+					total = r.combinedDPS, dot = r.TotalDotDPS, parts = parts }
+			end
+		end
+	end)
+	for i, g in ipairs(groups) do g.includeInFullDPS = saved[i] end
+	if not ok then error(err) end
+	return out
+end
+
+-- Configuration ------------------------------------------------------------------------
+-- PoB's Configuration tab: we list the options PoB itself would show for this build
+-- (its own relevance rules), plus any the user changed.
+local function plainTooltip(tt)
+	if type(tt) == "string" then return tt end
+	return nil
+end
+
+function api.configOptions()
+	local b = build()
+	local tab = b.configTab
+	local varList = require("Modules.ConfigOptions")
+	local set = tab.configSets[tab.activeConfigSetId]
+	local input, placeholder = set.input, set.placeholder
+	local sections, cur = {}, nil
+	for _, v in ipairs(varList) do
+		if v.section then
+			cur = { title = v.section, options = {} }
+			sections[#sections + 1] = cur
+		elseif v.var and cur and v.type ~= "text" then
+			local control = tab.varControls[v.var]
+			local shown = true
+			if control and control.shown ~= nil then
+				if type(control.shown) == "function" then
+					local okShown, res = pcall(control.shown, control)
+					shown = okShown and res and true or false
+				else
+					shown = control.shown and true or false
+				end
+			end
+			local value = input[v.var]
+			local default = tab.defaultState[v.var]
+			if shown then
+				local list
+				if v.type == "list" and v.list then
+					list = {}
+					for _, item in ipairs(v.list) do list[#list + 1] = { value = item.val, label = item.label } end
+				end
+				cur.options[#cur.options + 1] = {
+					var = v.var, type = v.type, label = v.label, tooltip = plainTooltip(v.tooltip),
+					value = value, default = default,
+					placeholder = placeholder[v.var] or (control and type(control.placeholder) ~= "table" and control.placeholder ~= "" and control.placeholder) or nil,
+					list = list, changed = value ~= nil and value ~= default,
+				}
+			end
+		end
+	end
+	local out = {}
+	for _, s in ipairs(sections) do
+		if #s.options > 0 then out[#out + 1] = s end
+	end
+	return out
+end
+
+-- value: boolean for checks, number for counts, list value for lists, nil to reset to default.
+function api.setConfig(var, value)
+	local b = build()
+	local tab = b.configTab
+	local control = tab.varControls[var]
+	local varData
+	for _, v in ipairs(require("Modules.ConfigOptions")) do
+		if v.var == var then varData = v break end
+	end
+	if not control or not varData then error("Unknown setting " .. tostring(var)) end
+	local set = tab.configSets[tab.activeConfigSetId]
+	if value == dkjson.null then value = nil end
+	if value == nil then
+		-- back to PoB's own default for this option
+		if varData.type == "list" then
+			value = varData.list[varData.defaultIndex or 1].val
+		else
+			value = varData.defaultState
+		end
+	elseif varData.type == "check" then
+		value = value and true or false
+	elseif varData.type ~= "list" and varData.type ~= "text" then
+		value = tonumber(value)
+	end
+	set.input[var] = value
+	-- keep PoB's own control in step, so its UI state matches what we saved
+	if varData.type == "check" then control.state = value and true or false
+	elseif varData.type == "list" then control:SelByValue(value, "val")
+	elseif control.SetText then control:SetText(value ~= nil and tostring(value) or "") end
+	tab:AddUndoState()
+	tab:BuildModList()
+	b.modFlag = true
+	recalc()
+	return api.snapshot()
 end
 
 -- JSON entry point used by the WASM bridge: {"cmd": "...", "args": [...]}

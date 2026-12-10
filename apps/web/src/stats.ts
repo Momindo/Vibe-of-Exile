@@ -1,5 +1,5 @@
 // Which PoB output stats we show, and how. Keys are PoB's own output names.
-export type StatFormat = "int" | "dec1" | "pct" | "mult";
+export type StatFormat = "int" | "dec1" | "dec2" | "pct" | "mult";
 
 export interface StatDef {
   key: string;
@@ -21,7 +21,8 @@ export const STAT_GROUPS: StatGroup[] = [
   {
     title: "Offence",
     stats: [
-      { key: "TotalDPS", label: "Hit DPS", format: "dec1", color: "text-gold-300" },
+      { key: "CombinedDPS", label: "Total DPS", format: "dec1", color: "text-gold-300" },
+      { key: "TotalDPS", label: "Hit DPS", format: "dec1" },
       { key: "TotalDot", label: "Damage over time DPS", format: "dec1", hideZero: true },
       { key: "IgniteDPS", label: "Ignite DPS", format: "dec1", color: "text-fire", hideZero: true },
       { key: "BleedDPS", label: "Bleed DPS", format: "dec1", hideZero: true },
@@ -68,11 +69,13 @@ export const STAT_GROUPS: StatGroup[] = [
 
 const nf0 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const nf1 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const nf2 = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
 
 export function formatStat(value: number, format: StatFormat): string {
   switch (format) {
     case "int": return nf0.format(value);
     case "dec1": return nf1.format(value);
+    case "dec2": return nf2.format(value);
     case "pct": return `${nf0.format(value)}%`;
     case "mult": return `${nf0.format(value * 100)}%`;
   }
