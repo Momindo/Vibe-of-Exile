@@ -50,11 +50,24 @@ try {
     if (u.visual_identity?.dds_file && !u.is_alternate_art) artByUnique.set(u.name, u.visual_identity.dds_file);
   }
   // Gem art (the gem's own item picture), keyed by PoB gem id, which is the game's metadata id.
-  for (const g of gems) {
-    const dds = bases[g.id]?.visual_identity?.dds_file;
-    if (dds) gemArt[g.id] = dds.replace(/\.dds$/i, ".webp");
+  // RePoE ids don't always match PoB's (supports especially), so fall back to the gem's name.
+  const gemArtByName = new Map();
+  for (const [id, b] of Object.entries(bases)) {
+    const dds = b.visual_identity?.dds_file;
+    if (!dds || !/Gems\//.test(id + dds)) continue;
+    for (const n of [b.name, b.name?.replace(/ Support$/, ""), b.name?.replace(/^Uncut .*/, "")]) {
+      if (n && !gemArtByName.has(n)) gemArtByName.set(n, dds);
+    }
   }
-  console.log(`RePoE: art for ${Object.keys(gemArt).length} of ${gems.length} gems`);
+  const missed = [];
+  for (const g of gems) {
+    const dds = bases[g.id]?.visual_identity?.dds_file ?? gemArtByName.get(g.name) ?? gemArtByName.get(`${g.name} Support`);
+    if (dds) gemArt[g.id] = dds.replace(/\.dds$/i, ".webp");
+    else missed.push(g.name);
+  }
+  console.log(`RePoE: art for ${Object.keys(gemArt).length} of ${gems.length} gems; no art for e.g. ${missed.slice(0, 12).join(", ")}`);
+  const sample = Object.entries(bases).filter(([id]) => /Support/.test(id)).slice(0, 3);
+  console.log("RePoE support entries look like:", JSON.stringify(sample.map(([id, b]) => [id, b.name, b.item_class, b.visual_identity?.dds_file])));
   for (const b of Object.values(bases)) {
     if (b.domain === "item" && b.visual_identity?.dds_file && !artByBase.has(b.name)) artByBase.set(b.name, b.visual_identity.dds_file);
   }
