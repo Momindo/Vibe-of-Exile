@@ -113,6 +113,59 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
     expect(snap.skills.some((g) => g.label === "Spark")).toBe(false);
   });
 
+  it("details the main skill's damage with PoB's breakdowns, following the picked skill", () => {
+    engine.newBuild();
+    engine.setLevel(70);
+    engine.addSkillGroup("Fireball 20/0  1", true);
+    let snap = engine.addSkillGroup("Essence Drain 20/0  1", false);
+    const fireball = snap.skills.find((g) => g.label === "Fireball")!.index;
+    const drain = snap.skills.find((g) => g.label === "Essence Drain")!.index;
+    snap = engine.setMainSocketGroup(fireball);
+    expect(snap.damage?.name).toBe("Fireball");
+    expect(snap.damage?.types.map((t) => t.type)).toEqual(["Fire"]);
+    // the detail pass must describe the main skill, not the first group
+    expect(snap.damage?.breakdowns.Fire?.join("\n")).toMatch(/damage from skill/);
+    snap = engine.setMainSocketGroup(drain);
+    expect(snap.damage?.name).toBe("Essence Drain");
+    expect(snap.damage?.choices?.statSets?.length).toBeGreaterThan(1);
+    snap = engine.setMainSkillOption("statSet", 2);
+    expect(snap.damage?.stats.TotalDot).toBeGreaterThan(0);
+    expect(() => engine.setMainSkillOption("statSet", 99)).toThrow();
+  });
+
+  it("changes the enemy through PoB's configuration", () => {
+    engine.newBuild();
+    engine.setLevel(70);
+    let snap = engine.addSkillGroup("Fireball 20/0  1", true);
+    expect(snap.damage?.enemy.boss).toBe("Pinnacle");
+    const vsBoss = snap.damage!.stats.TotalDPS!;
+    const sections = engine.configOptions();
+    expect(sections.flatMap((s) => s.options).some((o) => o.var === "enemyIsBoss")).toBe(true);
+    snap = engine.setConfig("enemyIsBoss", "None");
+    expect(snap.damage?.enemy.boss).toBe("None");
+    expect(snap.damage!.stats.TotalDPS!).toBeGreaterThan(vsBoss);
+    // saved in the build code
+    expect(engine.importCode(engine.exportCode()).damage?.enemy.boss).toBe("None");
+    snap = engine.setConfig("enemyIsBoss", null);
+    expect(snap.damage?.enemy.boss).toBe("Pinnacle");
+  });
+
+  it("reports every skill's DPS and PoB's Full DPS", () => {
+    engine.newBuild();
+    engine.setLevel(70);
+    engine.addSkillGroup("Fireball 20/0  1", true);
+    let snap = engine.addSkillGroup("Essence Drain 20/0  1", false);
+    const rows = engine.skillDps();
+    expect(rows.map((r) => r.label)).toEqual(expect.arrayContaining(["Fireball", "Essence Drain"]));
+    expect(rows.every((r) => r.total > 0)).toBe(true);
+    for (const g of snap.skills.filter((g) => g.label === "Fireball" || g.label === "Essence Drain")) {
+      snap = engine.setIncludeInFullDPS(g.index, true);
+    }
+    const sum = rows.filter((r) => r.label === "Fireball" || r.label === "Essence Drain").reduce((a, r) => a + r.total, 0);
+    expect(snap.damage?.full.FullDPS).toBeCloseTo(sum, 0);
+    expect(snap.skills.filter((g) => g.includeInFullDPS)).toHaveLength(2);
+  });
+
   it("keeps skill gems at or above their tier and warns about the level they need", () => {
     engine.newBuild();
     const comet = engine.listGems().find((g) => g.name === "Comet")!;

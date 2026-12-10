@@ -1,5 +1,5 @@
 // Main-thread client for the engine worker. Every call returns a promise; calls run in order.
-import type { ClassInfo, CraftSpec, DatabaseItem, GemInfo, GemInput, GemTooltip, ItemDatabase, ItemEditorState, Snapshot, TreeLayout } from "./types";
+import type { ClassInfo, ConfigSection, CraftSpec, DatabaseItem, GemInfo, GemInput, GemTooltip, ItemDatabase, ItemEditorState, SkillDps, SkillOptionKey, Snapshot, TreeLayout } from "./types";
 export type * from "./types";
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
@@ -66,4 +66,13 @@ export class EngineClient {
   unequip = (slot: string) => this.call<Snapshot>("unequip", slot);
   itemDatabase = () => this.call<ItemDatabase>("itemDatabase");
   setMainSocketGroup = (index: number) => this.call<Snapshot>("setMainSocketGroup", index);
+  /** PoB's main-skill pickers: skill in group, part, stat set, stages, mines, minion */
+  setMainSkillOption = (key: SkillOptionKey, value: number | string) => this.call<Snapshot>("setMainSkillOption", key, value);
+  setIncludeInFullDPS = (group: number, include: boolean) => this.call<Snapshot>("setIncludeInFullDPS", group, include);
+  /** every skill group's DPS on its own (one PoB pass per group) */
+  skillDps = () => this.call<SkillDps[]>("skillDps");
+  /** PoB's configuration options that matter for this build */
+  configOptions = () => this.call<ConfigSection[]>("configOptions");
+  /** null resets to PoB's default */
+  setConfig = (key: string, value: boolean | number | string | null) => this.call<Snapshot>("setConfig", key, value);
 }

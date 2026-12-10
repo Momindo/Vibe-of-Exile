@@ -1,4 +1,5 @@
 import { CharacterPanel } from "./components/CharacterPanel";
+import { DamageScreen } from "./components/damage/DamageScreen";
 import { AscendancyPicker, ClassPicker } from "./components/ClassPicker";
 import { ItemsScreen } from "./components/ItemsScreen";
 import { AppBar, RequirementBanner, StepBar } from "./components/Shell";
@@ -14,6 +15,7 @@ const SCREENS = {
   skills: SkillsScreen,
   tree: TreeScreen,
   ascendancy: AscendancyPicker,
+  damage: DamageScreen,
   summary: SummaryScreen,
 };
 
