@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { deflateSync, inflateSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 import { Engine } from "../ts/engine";
@@ -16,7 +17,7 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
   it("starts a new build with PoB's default character", () => {
     const snap = engine.newBuild();
     expect(snap.className).toBe("Ranger");
-    expect(snap.treeVersion).toMatch(/^0_\d+$/);
+    expect(snap.treeVersion).toMatch(/^\d+_\d+$/);
     expect(snap.stats.Life).toBeGreaterThan(0);
   });
 
@@ -93,6 +94,40 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
     expect(snap.points.used).toBe(2);
     snap = engine.deallocNode(first);
     expect(snap.allocatedNodes).not.toContain(second);
+  });
+
+  it("has the 1.0 classes, Duelist and Shadow included, with their ascendancies", () => {
+    engine.newBuild();
+    const classes = engine.listClasses();
+    const asc = (name: string) => classes.find((c) => c.name === name)?.ascendancies.map((a) => a.name);
+    expect(asc("Duelist")).toEqual(expect.arrayContaining(["Master at Arms", "Knight"]));
+    expect(asc("Shadow")).toEqual(expect.arrayContaining(["Assassin", "Infiltrator"]));
+    const shadow = classes.find((c) => c.name === "Shadow")!;
+    engine.selectClass(shadow.id);
+    const snap = engine.selectAscendancy(1);
+    expect(snap.className).toBe("Shadow");
+    expect(snap.ascendancyName).toBe("Assassin");
+    expect(engine.treeLayout().nodes.some((n) => n.asc === "Infiltrator")).toBe(true);
+  });
+
+  it("moves builds saved on an older tree to the current one", () => {
+    engine.newBuild();
+    const witch = engine.listClasses().find((c) => c.name === "Witch")!;
+    engine.selectClass(witch.id);
+    const layout = engine.treeLayout();
+    const start = layout.classes.find((c) => c.id === witch.id)!.startNodeId;
+    const next = layout.nodes.find((n) => !n.asc && n.links.some(([o]) => o === start))!;
+    engine.allocNode(next.id, 3);
+    // the same build, labelled as made on the 0.5 tree
+    const xml = inflateSync(Buffer.from(engine.exportCode(), "base64url")).toString();
+    const current = /treeVersion="([^"]+)"/.exec(xml)![1];
+    const old = deflateSync(Buffer.from(xml.replace(/treeVersion="[^"]+"/g, 'treeVersion="0_5"'))).toString("base64url");
+    const snap = engine.importCode(old);
+    expect(snap.treeVersion).toBe(current);
+    expect(snap.treeConversion?.from).toBe("0_5");
+    expect(snap.treeConversion!.kept + snap.treeConversion!.removed.length).toBeGreaterThan(0);
+    // a build already on the current tree isn't touched
+    expect(engine.importCode(engine.exportCode()).treeConversion ?? null).toBeNull();
   });
 
   it("describes gems with PoB's tooltip and edits supports in a skill", () => {

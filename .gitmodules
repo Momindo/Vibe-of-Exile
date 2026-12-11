@@ -10,3 +10,6 @@
 [submodule "vendor/zlib"]
 	path = vendor/zlib
 	url = https://github.com/madler/zlib.git
+[submodule "vendor/poe2-skilltree-export"]
+	path = vendor/poe2-skilltree-export
+	url = https://github.com/grindinggear/poe2-skilltree-export

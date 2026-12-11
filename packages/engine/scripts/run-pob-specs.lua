@@ -90,7 +90,42 @@ function stub(obj, name)
 	return s
 end
 
+-- spy.on(obj, name): wraps a method and counts calls; assert.spy(s).was_called(n) / was_not_called()
+spy = {}
+function spy.on(obj, name)
+	local original = obj[name]
+	local s = { calls = {} }
+	function s:revert() obj[name] = original end
+	obj[name] = function(...)
+		s.calls[#s.calls + 1] = { ... }
+		return original(...)
+	end
+	return s
+end
+verbs.spy = function() return true end
+local rawAssert = assert
+local assertIndex = getmetatable(rawAssert).__index
+getmetatable(rawAssert).__index = function(t, key)
+	if key == "spy" then
+		return function(s)
+			local function check(ok, msg) if not ok then error({ assertion = msg }, 3) end end
+			local was = {
+				called = function(n)
+					if n then check(#s.calls == n, "expected " .. n .. " calls, got " .. #s.calls)
+					else check(#s.calls > 0, "expected a call") end
+				end,
+			}
+			local r = { was = was, was_called = was.called,
+				was_not_called = function() check(#s.calls == 0, "expected no calls, got " .. #s.calls) end }
+			was.not_called = r.was_not_called
+			return r
+		end
+	end
+	return assertIndex(t, key)
+end
+
 -- describe / it ----------------------------------------------------------------------
+local finalizers
 local stack = { { name = "", before = {}, after = {}, setup = {}, teardown = {} } }
 local results = { pass = 0, fail = 0, failures = {} }
 local function top() return stack[#stack] end
@@ -100,6 +135,7 @@ function setup(f) f() end
 lazy_setup = setup
 function teardown(f) table.insert(top().teardown, f) end
 function pending() end
+function finally(f) finalizers[#finalizers + 1] = f end
 function describe(name, body)
 	table.insert(stack, { name = name, before = {}, after = {}, teardown = {} })
 	local ok, err = pcall(body)
@@ -116,10 +152,12 @@ function it(name, body)
 	for i = 2, #stack do full[#full + 1] = stack[i].name end
 	full[#full + 1] = name
 	local label = table.concat(full, " > ")
+	finalizers = {}
 	local ok, err = pcall(function()
 		for i = 1, #stack do for _, f in ipairs(stack[i].before) do f() end end
 		body()
 	end)
+	for _, f in ipairs(finalizers) do pcall(f) end
 	for i = #stack, 1, -1 do for _, f in ipairs(stack[i].after) do pcall(f) end end
 	if ok then results.pass = results.pass + 1
 	else

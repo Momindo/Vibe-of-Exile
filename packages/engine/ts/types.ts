@@ -180,6 +180,15 @@ export interface SkillGroupSummary {
 /** PoB output stats; keys are PoB's own output names (TotalDPS, Life, FireResist, ...). */
 export type Stats = Partial<Record<string, number>>;
 
+export interface TreeConversion {
+  from: string;
+  to: string;
+  /** allocated passives that carried over */
+  kept: number;
+  /** allocated passives that were dropped: gone from the tree, now a different passive, or cut off from the rest */
+  removed: { id: number; name: string; reason: "removed" | "changed" | "disconnected"; newName?: string }[];
+}
+
 export interface Snapshot {
   level: number;
   classId: number;
@@ -187,6 +196,8 @@ export interface Snapshot {
   className: string;
   ascendancyName: string;
   treeVersion: string;
+  /** set when the last imported build was saved on an older passive tree and was moved to the current one */
+  treeConversion?: TreeConversion | null;
   allocatedNodes: number[];
   /** what each allocated attribute node gives */
   attributeChoices: { id: number; name: string; icon?: string }[];
