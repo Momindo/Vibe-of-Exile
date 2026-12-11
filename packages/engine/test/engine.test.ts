@@ -110,6 +110,14 @@ describe("engine (PoB PoE2 in WebAssembly)", () => {
     expect(engine.treeLayout().nodes.some((n) => n.asc === "Infiltrator")).toBe(true);
   });
 
+  it("gives classes that share a start area their own versions of nearby passives", () => {
+    const layout = engine.treeLayout();
+    const witchOnly = layout.nodes.filter((n) => n.variants?.Witch);
+    expect(witchOnly.length).toBeGreaterThan(10);
+    expect(witchOnly.some((n) => n.variants!.Witch.stats.some((s) => /Minion/.test(s)))).toBe(true);
+    expect(layout.nodes.some((n) => n.variants?.Shadow)).toBe(true);
+  });
+
   it("moves builds saved on an older tree to the current one", () => {
     engine.newBuild();
     const witch = engine.listClasses().find((c) => c.name === "Witch")!;

@@ -265,6 +265,8 @@ export interface TreeNode {
   links: [number, number][];
   /** attribute nodes: the choices */
   options?: { name: string; icon: string }[];
+  /** class or ascendancy name -> the version of this node that class gets (shared start areas differ per class) */
+  variants?: Record<string, { name: string; stats: string[]; icon?: string }>;
   socket?: boolean;
   flavour?: string[];
   classes?: string[];

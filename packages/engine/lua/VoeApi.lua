@@ -449,6 +449,14 @@ function api.treeLayout()
 			for _, c in ipairs(node.connections or {}) do
 				links[#links + 1] = { c.id, c.orbit or 0 }
 			end
+			-- Nodes near a shared start that some classes get a different version of (the export's overridePairs)
+			local variants
+			if node.isSwitchable and node.options then
+				variants = {}
+				for who, o in pairs(node.options) do
+					variants[who] = { name = o.dn or o.name, stats = o.sd or o.stats, icon = o.icon }
+				end
+			end
 			local opts
 			if node.isAttribute and node.options then
 				opts = {}
@@ -460,7 +468,7 @@ function api.treeLayout()
 					alloc = node.overlay.alloc, path = node.overlay.path, unalloc = node.overlay.unalloc } or nil,
 				group = node.g, orbit = node.o, angle = node.angle, links = links, options = opts,
 				socket = node.containJewelSocket or nil, flavour = node.flavourText,
-				classes = node.classesStart,
+				classes = node.classesStart, variants = variants,
 			}
 		end
 	end

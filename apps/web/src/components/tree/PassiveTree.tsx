@@ -61,6 +61,15 @@ export function PassiveTree({ mode }: { mode: "main" | "ascendancy" }) {
   const redraw = useCallback(() => setFrame((f) => f + 1), []);
 
   const ascName = snapshot && snapshot.ascendancyName !== "None" ? snapshot.ascendancyName : null;
+  const className = snapshot?.className;
+  // Classes sharing a start area get their own versions of some nearby passives
+  const resolve = useCallback(
+    (n: TreeNode): TreeNode => {
+      const v = n.variants && ((className && n.variants[className]) || (ascName && n.variants[ascName]));
+      return v ? { ...n, name: v.name, stats: v.stats, icon: v.icon ?? n.icon } : n;
+    },
+    [className, ascName],
+  );
 
   // Static per-layout data
   const data = useMemo(() => {
@@ -80,9 +89,12 @@ export function PassiveTree({ mode }: { mode: "main" | "ascendancy" }) {
     const q = search.trim().toLowerCase();
     if (!q || !layout) return new Set<number>();
     return new Set(
-      layout.nodes.filter((n) => visible(n) && (n.name.toLowerCase().includes(q) || n.stats.some((s) => s.toLowerCase().includes(q)))).map((n) => n.id),
+      layout.nodes
+        .map(resolve)
+        .filter((n) => visible(n) && (n.name.toLowerCase().includes(q) || n.stats.some((s) => s.toLowerCase().includes(q))))
+        .map((n) => n.id),
     );
-  }, [search, layout, visible]);
+  }, [search, layout, visible, resolve]);
 
   const cls = layout?.classes.find((c) => c.id === snapshot?.classId);
   const asc = cls?.ascendancies.find((a) => a.name === ascName);
@@ -240,7 +252,7 @@ export function PassiveTree({ mode }: { mode: "main" | "ascendancy" }) {
         if (n.type === "AscendClassStart") {
           drawSprite("AscendancyMiddle", n.x, n.y, frame);
         } else {
-          const iconKey = (isAlloc && attrIcons.get(n.id)?.icon) || n.icon;
+          const iconKey = (isAlloc && attrIcons.get(n.id)?.icon) || resolve(n).icon;
           if (icon) {
             const ok = drawSprite(state === "unalloc" ? `disabled:${iconKey}` : iconKey, n.x, n.y, icon) || drawSprite(iconKey, n.x, n.y, icon);
             if (!ok) {
@@ -400,7 +412,7 @@ export function PassiveTree({ mode }: { mode: "main" | "ascendancy" }) {
       >
         <canvas ref={canvasRef} className="absolute inset-0 size-full" aria-label={mode === "main" ? "Passive skill tree" : "Ascendancy tree"} />
         {(!layout || art === undefined) && <div className="absolute inset-0 flex items-center justify-center text-ink-400">Loading the passive tree…</div>}
-        {hover && <NodeTooltip node={hover.node} x={hover.sx} y={hover.sy} width={wrapRef.current?.clientWidth ?? 1000} allocated={allocated.has(hover.node.id)} pathLength={path.size} choice={attrIcons.get(hover.node.id)?.name} />}
+        {hover && <NodeTooltip node={resolve(hover.node)} x={hover.sx} y={hover.sy} width={wrapRef.current?.clientWidth ?? 1000} allocated={allocated.has(hover.node.id)} pathLength={path.size} choice={attrIcons.get(hover.node.id)?.name} />}
       </div>
       <div className="pointer-events-none absolute bottom-2 left-3 text-[11px] text-ink-400">
         Drag to pan, scroll to zoom. Click to allocate, click again to remove{mode === "main" ? ". Right-click an attribute node to switch it" : ""}.
