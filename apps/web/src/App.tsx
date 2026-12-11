@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { CharacterPanel } from "./components/CharacterPanel";
 import { DamageScreen } from "./components/damage/DamageScreen";
 import { AscendancyPicker, ClassPicker } from "./components/ClassPicker";
@@ -19,6 +20,45 @@ const SCREENS = {
   summary: SummaryScreen,
 };
 
+const version = (v: string) => v.replace("_", ".");
+
+/** After importing a build made for an older passive tree: say it moved to the new tree and what didn't make it. */
+function TreeConversionNotice() {
+  const conv = useBuild((s) => s.snapshot?.treeConversion);
+  const [dismissed, setDismissed] = useState("");
+  const [open, setOpen] = useState(false);
+  // every command returns a fresh snapshot, so compare by content
+  const key = conv ? JSON.stringify(conv) : "";
+  if (!conv || dismissed === key) return null;
+  const n = conv.removed.length;
+  return (
+    <div role="status" className="flex flex-none items-start justify-between gap-4 border-b border-[#5a4a28] bg-[#1d180d] px-3.5 py-1.5 text-[#e8d3a0]">
+      <div className="min-w-0">
+        <span>
+          This build was made for the {version(conv.from)} passive tree, so it was moved to the current {version(conv.to)} tree.{" "}
+          {n === 0 ? `All ${conv.kept} passives carried over.` : `${conv.kept} passives carried over and ${n} ${n === 1 ? "was" : "were"} removed. Re-spend those points on the tree.`}
+        </span>
+        {n > 0 && (
+          <button className="ml-2 text-gold-400 underline" onClick={() => setOpen(!open)}>{open ? "Hide list" : "Show which"}</button>
+        )}
+        {open && (
+          <ul className="mt-1 columns-2 gap-6 text-[12.5px] text-[#cbbd98] md:columns-3">
+            {conv.removed.map((r) => (
+              <li key={r.id}>
+                {r.name || `Passive ${r.id}`}{" "}
+                <span className="text-ink-400">
+                  {r.reason === "removed" ? "(no longer on the tree)" : r.reason === "changed" ? `(now ${r.newName})` : "(no longer connected)"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <button onClick={() => setDismissed(key)} aria-label="Dismiss notice">✕</button>
+    </div>
+  );
+}
+
 export default function App() {
   const hasBuild = useBuild((s) => s.snapshot !== null);
   const step = useBuild((s) => s.step);
@@ -37,6 +77,7 @@ export default function App() {
           <button onClick={clearError} aria-label="Dismiss error">✕</button>
         </div>
       )}
+      {hasBuild && <TreeConversionNotice />}
       {hasBuild ? (
         <main className="flex min-h-0 flex-1 gap-2 p-2">
           {/* like the game: character on the left, the open window (inventory, skills, tree) on the right */}

@@ -279,7 +279,15 @@ export function SkillsScreen() {
           })}
         </nav>
         <div className="min-h-0 flex-1 overflow-y-auto bg-[radial-gradient(ellipse_at_50%_0%,#191813,#0a0b0e_70%)] p-2">
-          {rows.length === 0 && <p className="p-6 text-center text-ink-400">{gems.length ? "No gems match." : "Loading gems…"}</p>}
+          {rows.length === 0 && (
+            <p className="p-6 text-center text-ink-400">
+              {!gems.length
+                ? "Loading gems…"
+                : !query && colors.length === 0 && (counts[tab] ?? 0) === 0
+                  ? `Path of Building doesn't have ${tab} skill gems yet. They'll show up here as soon as it adds them.`
+                  : "No gems match."}
+            </p>
+          )}
           {rows.map(([tier, list]) => (
             <div key={tier} className="relative mb-2 flex rounded border border-[#2e2a20] bg-[linear-gradient(90deg,#16140f,#101014)]">
               <div className="flex w-10 flex-none items-start justify-center pt-2">

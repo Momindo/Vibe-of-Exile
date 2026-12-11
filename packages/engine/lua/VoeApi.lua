@@ -32,15 +32,49 @@ local function gemLevelReq(gem, level)
 	return lv and lv[level] and lv[level].levelRequirement or 0
 end
 
+-- What happened when the last imported build was moved onto the current passive tree (nil when nothing changed).
+local treeConversion
+
 function api.newBuild()
+	treeConversion = nil
 	main:SetMode("BUILD", false, "New build")
 	runCallback("OnFrame")
 	return api.snapshot()
 end
 
+-- Builds saved on an older tree are moved to the current one, the way PoB's "Convert to latest" does it:
+-- node ids carry over, and allocated nodes that were removed or now hold a different passive are dropped.
+local function convertToLatestTree(b)
+	local spec = b.spec
+	local from = spec.treeVersion
+	if from == latestTreeVersion or from:match("ruthless") or not b.treeTab then return nil end
+	local before = {}
+	for id, node in pairs(spec.allocNodes) do
+		if node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then before[id] = node.dn or node.name end
+	end
+	b.treeTab:ConvertToVersion(latestTreeVersion, true, false)
+	runCallback("OnFrame")
+	local removed, kept = {}, 0
+	local nodes = b.spec.nodes
+	for id, oldName in pairs(before) do
+		if b.spec.allocNodes[id] then
+			kept = kept + 1
+		else
+			local now = nodes[id]
+			removed[#removed + 1] = { id = id, name = oldName,
+				reason = not now and "removed" or (now.dn ~= oldName and "changed") or "disconnected",
+				newName = now and now.dn ~= oldName and now.dn or nil }
+		end
+	end
+	table.sort(removed, function(x, y) return x.id < y.id end)
+	return { from = treeVersions[from] and treeVersions[from].display or from, to = treeVersions[latestTreeVersion].display,
+		kept = kept, removed = removed }
+end
+
 function api.importXml(xmlText, name)
 	main:SetMode("BUILD", false, name or "Imported build", xmlText)
 	runCallback("OnFrame")
+	treeConversion = convertToLatestTree(build())
 	return api.snapshot()
 end
 
@@ -179,11 +213,14 @@ end
 -- Every gem players can pick, for search and autocomplete.
 function api.listGems()
 	local out, seen = {}, {}
+	-- Skills granted by unique items can share a gem's name ("Spark"); the real gem wins.
+	local function rank(gameId, gem) return (gameId:find("Unique") and 0 or 2) + ((gem.Tier or 0) > 0 and 1 or 0) end
 	for gameId, gem in pairs(data.gems) do
 		local name = gem.name
 		local ge = gem.grantedEffect
-		if name and not seen[name] and ge and not ge.hidden then
-			seen[name] = true
+		if name and ge and not ge.hidden and (not seen[name] or rank(gameId, gem) > seen[name].rank) then
+			if seen[name] then out[seen[name].index] = false end
+			seen[name] = { rank = rank(gameId, gem), index = #out + 1 }
 			out[#out + 1] = {
 				id = gameId, name = name, support = ge.support or false, tier = gem.Tier or 0,
 				type = gem.gemType, tags = gem.tagString, weapons = gem.weaponRequirements,
@@ -199,8 +236,10 @@ function api.listGems()
 			}
 		end
 	end
-	table.sort(out, function(a, b) return a.name < b.name end)
-	return out
+	local list = {}
+	for _, g in ipairs(out) do if g then list[#list + 1] = g end end
+	table.sort(list, function(a, b) return a.name < b.name end)
+	return list
 end
 
 -- PoB's own gem tooltip, as lines with PoB colour codes (^7, ^xRRGGBB). Separators are {sep=true}.
@@ -310,6 +349,7 @@ function api.snapshot()
 		className = spec.curClassName,
 		ascendancyName = spec.curAscendClassName,
 		treeVersion = spec.treeVersion,
+		treeConversion = treeConversion,
 		allocatedNodes = nodes,
 		attributeChoices = (function()
 			local out = {}
@@ -466,6 +506,7 @@ end
 function api.selectClass(classId)
 	local spec = build().spec
 	if classId ~= spec.curClassId then
+		treeConversion = nil
 		spec:SelectClass(classId)
 		spec:AddUndoState()
 	end
@@ -757,8 +798,10 @@ function api.itemDatabase()
 		uniques[#uniques + 1] = describeItem(item)
 	end
 	table.sort(uniques, function(a, b) return a.name < b.name end)
-	for name, base in pairs(data.itemBases) do
-		if not base.hidden then
+	-- PoB keys bases by game id and groups same-named ones; the first of each name is its default
+	for name, list in pairs(data.itemBasesByName) do
+		local base = list[1]
+		if base and not base.hidden then
 			local ok, item = pcall(function() return new("Item"):Item("Rarity: NORMAL\n" .. name) end)
 			if ok and item and item.base then
 				local d = describeItem(item)

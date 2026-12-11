@@ -3,7 +3,7 @@
 // gems without that hint go by the weapon they need.
 import type { GemInfo } from "@voe/engine/worker-client";
 
-export const GEM_CLASSES = ["Warrior", "Mercenary", "Ranger", "Huntress", "Monk", "Sorceress", "Witch", "Druid"] as const;
+export const GEM_CLASSES = ["Warrior", "Duelist", "Mercenary", "Ranger", "Huntress", "Shadow", "Monk", "Sorceress", "Witch", "Druid"] as const;
 export type GemClass = (typeof GEM_CLASSES)[number] | "General";
 
 const ICON_PREFIX: [RegExp, GemClass][] = [
@@ -15,10 +15,14 @@ const ICON_PREFIX: [RegExp, GemClass][] = [
   [/^Huntress/i, "Huntress"],
   [/^Monk/i, "Monk"],
   [/^(Druid|Shaman)/i, "Druid"],
+  [/^Duelist/i, "Duelist"],
+  [/^Shadow/i, "Shadow"],
 ];
 
 const WEAPON: [RegExp, GemClass][] = [
   [/Crossbow/, "Mercenary"],
+  [/Sword|Flail/, "Duelist"],
+  [/Dagger|Claw/, "Shadow"],
   [/Mace|Shield/, "Warrior"],
   [/Spear/, "Huntress"],
   [/Quarterstaff|Unarmed/, "Monk"],
